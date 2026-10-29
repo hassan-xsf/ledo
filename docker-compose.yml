@@ -1,0 +1,69 @@
+# Ledo: Postgres + one-shot migrations + web dashboard + cron worker.
+#
+#   docker compose up -d postgres    # just the database, for local `npm run dev`
+#   docker compose up -d --build     # everything
+#
+# Every app service reads .env; DATABASE_URL is overridden to point at the
+# compose Postgres.
+
+x-app: &app
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://ledo:ledo@postgres:5432/ledo
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ledo
+      POSTGRES_PASSWORD: ledo
+      POSTGRES_DB: ledo
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledo -d ledo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    build: { context: ., target: worker }
+    image: ledo-worker
+    command: ["npx", "drizzle-kit", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  web:
+    <<: *app
+    build: { context: ., target: web }
+    image: ledo-web
+    ports:
+      - "3000:3000"
+    volumes:
+      - screenshots:/app/screenshots
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    build: { context: ., target: worker }
+    image: ledo-worker
+    # Chromium needs more than Docker's default 64MB /dev/shm.
+    shm_size: 1gb
+    init: true
+    # Lets in-flight jobs finish (see WORKER_SHUTDOWN_TIMEOUT_MS) before SIGKILL.
+    stop_grace_period: 150s
+    volumes:
+      - screenshots:/app/screenshots
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:
+  screenshots:

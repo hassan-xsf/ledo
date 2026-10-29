@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Ledo palette: blue-slate ink neutrals, one periwinkle accent, semantic tones.
+ * Values are RGB channels so Tailwind can apply alpha (bg-accent/10).
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: 10 12 17;
+  --surface: 16 19 26;
+  --surface-2: 22 26 35;
+  --surface-3: 30 35 47;
+  --border: 34 39 52;
+  --border-strong: 48 55 72;
+
+  --fg: 228 231 238;
+  --muted: 142 150 170;
+  --subtle: 100 108 128;
+
+  --accent: 132 138 255;
+  --accent-strong: 98 104 232;
+  --accent-fg: 255 255 255;
+
+  --tone-neutral: 148 156 176;
+  --tone-sky: 92 182 245;
+  --tone-amber: 240 180 72;
+  --tone-teal: 52 208 190;
+  --tone-indigo: 140 146 255;
+  --tone-violet: 200 130 250;
+  --tone-green: 80 210 130;
+  --tone-red: 245 98 98;
+  --tone-rose: 228 130 150;
+  --tone-orange: 236 140 80;
+}
+
+@layer base {
+  html {
+    background: rgb(var(--bg));
+  }
+  body {
+    @apply min-h-screen bg-bg font-sans text-[13px] leading-5 text-fg antialiased;
+  }
+  ::selection {
+    background: rgb(var(--accent) / 0.35);
+  }
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent));
+    outline-offset: 2px;
+  }
+  * {
+    scrollbar-color: rgb(var(--border-strong)) transparent;
+    scrollbar-width: thin;
+  }
+  summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@layer components {
+  /* Dense data tables shared across pages. */
+  .table-base {
+    @apply w-full border-separate border-spacing-0 text-left;
+  }
+  .table-base thead th {
+    @apply sticky top-0 z-10 whitespace-nowrap border-b border-border bg-surface px-3 py-2 text-2xs font-medium uppercase tracking-wider text-subtle;
+  }
+  .table-base tbody td {
+    @apply border-b border-border/60 px-3 py-2 align-middle;
+  }
+  .table-base tbody tr:last-child td {
+    @apply border-b-0;
+  }
+  .table-base tbody tr {
+    @apply transition-colors hover:bg-surface-2/60;
+  }
+  .num {
+    @apply font-mono tabular-nums;
+  }
+  .label {
+    @apply text-2xs font-medium uppercase tracking-wider text-subtle;
+  }
+}

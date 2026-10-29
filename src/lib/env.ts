@@ -1,0 +1,48 @@
+import { z } from "zod";
+
+const bool = (fallback: boolean) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === "" ? fallback : v === "true" || v === "1"));
+
+const schema = z.object({
+  DATABASE_URL: z.string().min(1),
+  APP_URL: z.string().default("http://localhost:3000"),
+  CRON_SECRET: z.string().default(""),
+  ADMIN_USER: z.string().default("admin"),
+  ADMIN_PASSWORD: z.string().default(""),
+
+  GOOGLE_PLACES_API_KEY: z.string().default(""),
+  SCRAPER_USER_AGENT: z.string().default("Mozilla/5.0 (compatible; LedoBot/1.0; +https://kyne.dev)"),
+  SCRAPER_TIMEOUT_MS: z.coerce.number().default(15000),
+  SCRAPER_MAX_PAGES: z.coerce.number().default(6),
+
+  BUILDER_API_URL: z.string().default(""),
+  BUILDER_API_KEY: z.string().default(""),
+  BUILDER_STATUS_URL: z.string().default(""),
+  BUILDER_WEBHOOK_SECRET: z.string().default(""),
+  DEMO_BASE_DOMAIN: z.string().default("kyne.dev"),
+  BUILDER_MOCK: bool(false),
+
+  OUTREACH_DRY_RUN: bool(true),
+  SMTP_HOST: z.string().default(""),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_SECURE: bool(false),
+  SMTP_USER: z.string().default(""),
+  SMTP_PASS: z.string().default(""),
+  MAIL_FROM: z.string().default("Hassan from Kyne.dev <hassan@kyne.dev>"),
+  PLAYWRIGHT_HEADLESS: bool(true),
+
+  AI_MOCK: bool(true),
+  AI_BASE_URL: z.string().default(""),
+  AI_API_KEY: z.string().default(""),
+  AI_MODEL: z.string().default("default"),
+  AI_TIMEOUT_MS: z.coerce.number().default(60000),
+  AI_MAX_CONCURRENCY: z.coerce.number().default(2),
+});
+
+export type Env = z.infer<typeof schema>;
+
+// Next.js loads .env itself; the worker and scripts import "dotenv/config" first.
+export const env: Env = schema.parse(process.env);
