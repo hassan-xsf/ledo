@@ -4,11 +4,12 @@ import { campaigns, leads, type Campaign, type NewLead } from "@/db/schema";
 import { isSuppressed, logEvent } from "@/lib/pipeline/leads";
 import type { JobOptions, JobResult, PipelineStage } from "@/lib/types";
 import { cleanWebsiteUrl } from "./filters";
-import { googlePlacesProvider } from "./google-places";
+import { googlePlacesProvider } from "@/providers/google-places";
+import { serpapiMapsProvider, serperMapsProvider } from "@/providers/google-maps";
 import type { DiscoveryProvider } from "./provider";
 
 export { BLOCKED_HOSTS, cleanWebsiteUrl, isBlockedHost } from "./filters";
-export { googlePlacesProvider } from "./google-places";
+export { googlePlacesProvider } from "@/providers/google-places";
 export type { DiscoveredPlace, DiscoveryPage, DiscoveryProvider, DiscoverySearch } from "./provider";
 
 /** Result pages fetched per campaign per run, to cap API spend. */
@@ -48,7 +49,9 @@ async function discoverForCampaign(
 ): Promise<CampaignStats> {
   const stats: CampaignStats = { seen: 0, inserted: 0, noWebsite: 0, duplicate: 0, suppressed: 0 };
   const query = campaign.query?.trim() || `${campaign.niche} in ${campaign.location}`;
-  let cursor = campaign.cursor;
+  // Cursors are provider-specific ("serper_maps|2"); another provider's cursor restarts at page 0 (dedup skips known places).
+  const [cursorOwner, ...rest] = (campaign.cursor ?? "").split("|");
+  let cursor: string | null = cursorOwner === provider.name ? rest.join("|") || null : null;
 
   for (let page = 0; page < MAX_PAGES_PER_RUN && stats.inserted < limit; page++) {
     const result = await provider.search({ query, cursor, pageSize: 20 });
@@ -94,7 +97,7 @@ async function discoverForCampaign(
   await db
     .update(campaigns)
     .set({
-      cursor,
+      cursor: cursor ? `${provider.name}|${cursor}` : null,
       lastRunAt: new Date(),
       totalFound: sql`${campaigns.totalFound} + ${stats.inserted}`,
     })
@@ -102,11 +105,16 @@ async function discoverForCampaign(
   return stats;
 }
 
+/** Tried in order; a campaign falls through to the next one on any error (quota, rate limit). */
+const PROVIDER_ORDER: DiscoveryProvider[] = [serperMapsProvider, serpapiMapsProvider, googlePlacesProvider];
+
 /** Phase 1a: search each active campaign for new businesses with websites. */
 export async function runDiscoveryJob(opts: JobOptions = {}): Promise<JobResult> {
-  const provider = googlePlacesProvider;
-  const unavailable = provider.unavailableReason();
-  if (unavailable) return { processed: 0, succeeded: 0, failed: 0, message: `Discovery skipped: ${unavailable}` };
+  const ready = await Promise.all(PROVIDER_ORDER.map(async (p) => !(await p.unavailableReason())));
+  const providers = PROVIDER_ORDER.filter((_, i) => ready[i]);
+  if (!providers.length) {
+    return { processed: 0, succeeded: 0, failed: 0, message: "Discovery skipped: set SERPER_API_KEY, SERPAPI_KEY or GOOGLE_PLACES_API_KEY" };
+  }
 
   const list = await db
     .select()
@@ -123,18 +131,26 @@ export async function runDiscoveryJob(opts: JobOptions = {}): Promise<JobResult>
 
   for (const campaign of list) {
     if (remaining <= 0) break;
-    try {
-      const stats = await discoverForCampaign(campaign, provider, Math.min(campaign.maxLeadsPerRun, remaining));
-      processed += stats.seen;
-      succeeded += stats.inserted;
-      remaining -= stats.inserted;
-      notes.push(
-        `${campaign.name}: ${stats.inserted} new, ${stats.duplicate} known, ${stats.noWebsite} no/unusable website` +
-          (stats.suppressed ? `, ${stats.suppressed} suppressed` : ""),
-      );
-    } catch (err) {
+    const errors: string[] = [];
+    for (const provider of providers) {
+      try {
+        const stats = await discoverForCampaign(campaign, provider, Math.min(campaign.maxLeadsPerRun, remaining));
+        processed += stats.seen;
+        succeeded += stats.inserted;
+        remaining -= stats.inserted;
+        notes.push(
+          `${campaign.name} (${provider.name}): ${stats.inserted} new, ${stats.duplicate} known, ${stats.noWebsite} no/unusable website` +
+            (stats.suppressed ? `, ${stats.suppressed} suppressed` : ""),
+        );
+        errors.length = 0;
+        break;
+      } catch (err) {
+        errors.push(`${provider.name}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (errors.length) {
       failed++;
-      notes.push(`${campaign.name}: ${err instanceof Error ? err.message : String(err)}`);
+      notes.push(`${campaign.name}: ${errors.join("; ")}`);
     }
   }
 

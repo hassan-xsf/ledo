@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LayoutDashboard, Megaphone, Menu, Send, Settings, Timer, Users, X } from "lucide-react";
+import { AtSign, LayoutDashboard, Megaphone, Menu, Send, Settings, Timer, Users, X } from "lucide-react";
 import { cn } from "@/components/cn";
 
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/leads", label: "Leads", icon: Users },
+  { href: "/social", label: "Social leads", icon: AtSign },
+  { href: "/leads", label: "Website leads", icon: Users },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/jobs", label: "Jobs", icon: Timer },
   { href: "/outreach", label: "Outreach", icon: Send },
@@ -52,10 +53,10 @@ function DryRunBadge({ dryRun }: { dryRun: boolean }) {
   );
 }
 
-function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+function NavLinks({ pathname, onNavigate, intern }: { pathname: string; onNavigate?: () => void; intern: boolean }) {
   return (
     <ul className="flex flex-col gap-0.5">
-      {NAV.map(({ href, label, icon: Icon }) => {
+      {NAV.filter((n) => !intern || n.href === "/social").map(({ href, label, icon: Icon }) => {
         const active = isActive(pathname, href);
         return (
           <li key={href}>
@@ -78,7 +79,7 @@ function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () 
   );
 }
 
-export function Sidebar({ dryRun, footer }: { dryRun: boolean; footer?: React.ReactNode }) {
+export function Sidebar({ dryRun, footer, intern = false }: { dryRun: boolean; footer?: React.ReactNode; intern?: boolean }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [pathname]);
@@ -92,7 +93,7 @@ export function Sidebar({ dryRun, footer }: { dryRun: boolean; footer?: React.Re
           <DryRunBadge dryRun={dryRun} />
         </div>
         <nav className="mt-6" aria-label="Main">
-          <NavLinks pathname={pathname} />
+          <NavLinks pathname={pathname} intern={intern} />
         </nav>
         <div className="mt-auto px-1 text-2xs text-subtle">{footer}</div>
       </aside>
@@ -116,7 +117,7 @@ export function Sidebar({ dryRun, footer }: { dryRun: boolean; footer?: React.Re
         </div>
         {open ? (
           <nav className="border-t border-border px-3 py-2" aria-label="Main">
-            <NavLinks pathname={pathname} onNavigate={() => setOpen(false)} />
+            <NavLinks pathname={pathname} onNavigate={() => setOpen(false)} intern={intern} />
           </nav>
         ) : null}
       </header>

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { askJson } from "@/lib/ai";
+import { askJson } from "@/providers/ai";
 import type { ContactForm, ContactFormFieldRole } from "@/lib/types";
 import type { CrawledPage } from "./crawl";
 import { absoluteUrl, cleanText, isSameSite } from "./html";

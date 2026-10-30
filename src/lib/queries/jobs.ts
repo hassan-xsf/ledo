@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { jobRuns, type JobRun } from "@/db/schema";
-import { JOBS } from "@/lib/pipeline/registry";
+import { JOBS, effectiveSchedule } from "@/lib/pipeline/registry";
 import { getSetting } from "@/lib/settings";
 import { JOB_NAMES, JOB_STATUSES, type JobName, type JobStatus } from "@/lib/types";
 import { describeCron, nextCronRun } from "./cron";
@@ -22,7 +22,7 @@ export interface JobHealth {
 }
 
 export async function getJobHealth(): Promise<JobHealth[]> {
-  const [latest, stats, lastOk, enabled] = await Promise.all([
+  const [latest, stats, lastOk, enabled, schedules] = await Promise.all([
     db.selectDistinctOn([jobRuns.job]).from(jobRuns).orderBy(jobRuns.job, desc(jobRuns.startedAt)),
     db
       .select({
@@ -40,6 +40,7 @@ export async function getJobHealth(): Promise<JobHealth[]> {
       .where(eq(jobRuns.status, "success"))
       .groupBy(jobRuns.job),
     getSetting("jobsEnabled"),
+    getSetting("schedules"),
   ]);
 
   const latestBy = new Map(latest.map((r) => [r.job, r]));
@@ -49,13 +50,14 @@ export async function getJobHealth(): Promise<JobHealth[]> {
   return JOB_NAMES.map((name) => {
     const def = JOBS[name];
     const s = statsBy.get(name);
+    const schedule = effectiveSchedule(name, schedules);
     return {
       name,
       label: def.label,
       description: def.description,
-      schedule: def.schedule,
-      scheduleText: describeCron(def.schedule),
-      nextRunAt: nextCronRun(def.schedule),
+      schedule,
+      scheduleText: describeCron(schedule),
+      nextRunAt: nextCronRun(schedule),
       enabled: enabled[name] !== false,
       lastRun: latestBy.get(name) ?? null,
       lastSuccessAt: okBy.get(name) ?? null,

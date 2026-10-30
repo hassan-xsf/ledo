@@ -34,7 +34,18 @@ export const OUTREACH_STATUSES = ["sent", "failed", "skipped"] as const;
 export type OutreachStatus = (typeof OUTREACH_STATUSES)[number];
 
 /** Every scheduled job. Keys of JOBS in src/lib/pipeline/registry.ts. */
-export const JOB_NAMES = ["discover", "scrape", "build", "build-poll", "outreach"] as const;
+export const JOB_NAMES = [
+  "discover",
+  "scrape",
+  "build",
+  "build-poll",
+  "outreach",
+  "social-discover",
+  "social-enrich",
+  "social-qualify",
+  "social-build",
+  "social-draft",
+] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
 export const JOB_STATUSES = ["running", "success", "partial", "error"] as const;
@@ -109,4 +120,110 @@ export interface JobOptions {
   leadId?: number;
   /** Discovery only: run just this campaign. */
   campaignId?: number;
+}
+
+// ── Social leads (Instagram / Facebook sellers with no real website) ─────────
+
+/**
+ *   found ─enrich─▶ enriched ─qualify─▶ qualified ─build─▶ building ─▶ demo_ready ─draft─▶ ready
+ *     │                 │                                                                  │ intern
+ *     └─▶ rejected ◀────┘ (rule or AI said no)              skipped ◀── Skip ── contacted ◀┘ Mark sent
+ *                                                                          │
+ *                                                       replied / won / lost ◀┘ Got reply
+ */
+export const SOCIAL_STATUSES = [
+  "found",
+  "enriched",
+  "qualified",
+  "rejected",
+  "building",
+  "demo_ready",
+  "ready",
+  "contacted",
+  "replied",
+  "won",
+  "lost",
+  "skipped",
+  "failed",
+] as const;
+export type SocialStatus = (typeof SOCIAL_STATUSES)[number];
+
+export const SOCIAL_PLATFORMS = ["instagram", "facebook"] as const;
+export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
+
+/** Where a source finds seed accounts. */
+export const SOCIAL_SOURCE_TYPES = ["search", "hashtag", "ad_library", "accounts"] as const;
+export type SocialSourceType = (typeof SOCIAL_SOURCE_TYPES)[number];
+
+export const SOCIAL_CHANNELS = ["whatsapp", "messenger", "instagram", "email"] as const;
+export type SocialChannel = (typeof SOCIAL_CHANNELS)[number];
+
+/** What the account's bio link points at. Only "website" counts as a real site. */
+export type BioLinkType = "none" | "whatsapp" | "link_in_bio" | "form" | "marketplace" | "social" | "website";
+
+export const SKIP_REASONS = ["not_a_seller", "has_website", "private", "wrong_niche", "cant_message", "other"] as const;
+export type SkipReason = (typeof SKIP_REASONS)[number];
+
+export const REPLY_CATEGORIES = ["interested", "question", "not_interested", "has_website", "other"] as const;
+export type ReplyCategory = (typeof REPLY_CATEGORIES)[number];
+
+export interface SocialPost {
+  url?: string;
+  caption?: string;
+  imageUrl?: string;
+  timestamp?: string;
+  commentsCount?: number;
+  likesCount?: number;
+  /** Comment text we could see (provider-dependent; may be empty). */
+  comments: string[];
+  /** Accounts tagged, mentioned or co-authoring the post (lookalike seeds). */
+  tagged: string[];
+}
+
+/** Profile as returned by any provider, normalised. */
+export interface SocialProfile {
+  platform: SocialPlatform;
+  handle: string;
+  displayName?: string;
+  bio?: string;
+  category?: string;
+  followers?: number;
+  following?: number;
+  postsCount?: number;
+  isBusiness?: boolean;
+  isPrivate?: boolean;
+  profilePicUrl?: string;
+  externalUrls: string[];
+  businessEmail?: string;
+  businessPhone?: string;
+  /** Linked Facebook Page (Instagram) or Instagram account (Facebook). */
+  linkedPage?: string;
+  /** Facebook only: the Page is running ads right now. */
+  runningAds?: boolean;
+  posts: SocialPost[];
+  related: string[];
+  /** Only counts were available (no bio, links or posts). */
+  partial?: boolean;
+}
+
+/** The AI's read of an account. */
+export interface SocialAiVerdict {
+  isSeller: boolean;
+  niche: string;
+  market: string;
+  language: string;
+  products: { name: string; price?: string }[];
+  nicheMatch: boolean;
+  confidence: number;
+  reason: string;
+}
+
+export interface PainSignals {
+  price: number;
+  order: number;
+  available: number;
+  /** A few matching comments, for the intern. */
+  examples: string[];
+  /** Comments we could read; 0 means the score is unknown. */
+  checked: number;
 }

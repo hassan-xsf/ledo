@@ -1,0 +1,79 @@
+import "@/lib/load-env";
+import assert from "node:assert/strict";
+import { DEFAULT_SETTINGS } from "@/lib/settings";
+import { classifyLinks, extractWhatsapp, normalizePhone, painScore, painSignals, chooseChannel, linkTypeOf } from "./signals";
+import { normalizeHandle } from "./leads";
+import { parseSearchResult, postOwner } from "./discover";
+import { deepLink } from "./links";
+import { plainText } from "./draft";
+
+/** Self-check for the pure social logic:  npx tsx src/lib/social/signals.check.ts */
+
+assert.equal(linkTypeOf("https://wa.me/923001234567"), "whatsapp");
+assert.equal(linkTypeOf("https://linktr.ee/noor"), "link_in_bio");
+assert.equal(linkTypeOf("https://forms.gle/abc"), "form");
+assert.equal(linkTypeOf("https://www.daraz.pk/shop/x"), "marketplace");
+assert.equal(linkTypeOf("https://noorthreads.myshopify.com"), "website");
+assert.equal(linkTypeOf("https://noor.wixsite.com/shop"), "link_in_bio");
+assert.equal(classifyLinks(["https://wa.me/1", "https://noorthreads.com"]), "website");
+assert.equal(classifyLinks([]), "none");
+
+assert.equal(normalizePhone("0300-1234567", "92"), "923001234567");
+assert.equal(normalizePhone("+971 50 123 4567", "92"), "971501234567");
+assert.equal(normalizePhone("12345", "92"), null);
+assert.equal(extractWhatsapp("Order on WhatsApp 📲 0300 1234567", [], "92"), "923001234567");
+assert.equal(extractWhatsapp("Lahore based. Call 0300 1234567", [], "92"), null);
+assert.equal(extractWhatsapp("", ["https://api.whatsapp.com/send?phone=923331112222"], "92"), "923331112222");
+
+const posts = [
+  { timestamp: "2026-10-20T00:00:00Z", comments: ["Price?", "so pretty", "how to order", "available in M?", "pp plz"], tagged: [] },
+  { timestamp: "2026-10-28T00:00:00Z", comments: ["DM", "kitne ka hai"], tagged: [] },
+];
+const pain = painSignals(posts, DEFAULT_SETTINGS.social);
+assert.equal(pain.checked, 7);
+assert.equal(pain.price, 3); // Price?, pp plz, kitne
+assert.equal(pain.order, 2); // how to order, DM
+assert.equal(pain.available, 1);
+assert.equal(painScore(pain), 6);
+assert.equal(painScore(painSignals([], DEFAULT_SETTINGS.social)), null);
+// "dm" must not match inside words
+assert.equal(painSignals([{ comments: ["admire this"], tagged: [] }], DEFAULT_SETTINGS.social).order, 0);
+
+assert.equal(chooseChannel({ platform: "instagram", whatsapp: "92300" }), "whatsapp");
+assert.equal(chooseChannel({ platform: "facebook" }), "messenger");
+assert.equal(chooseChannel({ platform: "instagram" }), "instagram");
+
+assert.equal(normalizeHandle("instagram", "https://www.instagram.com/Noor.Threads/?hl=en"), "noor.threads");
+assert.equal(normalizeHandle("instagram", "@crumbandcrust.bakes"), "crumbandcrust.bakes");
+assert.equal(normalizeHandle("instagram", "bad handle!"), null);
+assert.equal(normalizeHandle("facebook", "https://facebook.com/profile.php?id=100012345"), "100012345");
+
+const ig = parseSearchResult(
+  { url: "https://www.instagram.com/noor.threads/", title: "Noor Threads (@noor.threads) • Instagram photos and videos", snippet: "14.2K Followers, 310 Following, 512 Posts - Order on WhatsApp" },
+  "instagram",
+);
+assert.deepEqual(ig && { handle: ig.handle, followers: ig.followers }, { handle: "noor.threads", followers: 14200 });
+const post = parseSearchResult({ url: "https://www.instagram.com/p/Cxyz/", title: "Crumb & Crust (@crumbandcrust.bakes) on Instagram", snippet: "" }, "instagram");
+assert.equal(post?.handle, "crumbandcrust.bakes");
+assert.equal(parseSearchResult({ url: "https://www.instagram.com/explore/tags/x/", title: "#x", snippet: "" }, "instagram"), null);
+// Real Serper post/reel results
+assert.equal(postOwner("DM to order or order through WhatsApp. . . . #viral ...", '... likes, 11 comments - tajwar.official on May 17, 2026: "DM to order ... Lahor'), "tajwar.official");
+assert.equal(postOwner("DM TO ORDER 📢NOURA", '22K likes, 388 comments - nighatahmadofficial on January 28, 2026: "DM TO ORDER'), "nighatahmadofficial");
+assert.equal(postOwner("SL! | Women's Clothing | DM SIZE to ORDER yours! ...", "mirare_official_. •. Follow · Lahore Pakistan"), "mirare_official_");
+assert.equal(postOwner("Feminine urge to wear these dresses", "Lahore, Pakistan. 21 likes. khadijairshadclothing ... fashion"), "khadijairshadclothing");
+assert.equal(postOwner("Rimal✨ Eid edit vol.4 — order now Dm to place your ...", "@iram.pk make your day special"), "iram.pk");
+assert.equal(postOwner("A little retail therapy never hurt anybody… probably.", "... DM to order . . . By Nabeera, Pakistani"), null);
+assert.equal(parseSearchResult({ url: "https://www.facebook.com/noorthreads/", title: "Noor", snippet: "1,234 likes" }, "facebook")?.handle, "noorthreads");
+
+const lead = { platform: "instagram" as const, handle: "noor.threads", whatsapp: "923001234567", facebookPage: null, businessEmail: null };
+assert.equal(deepLink("whatsapp", lead, "Hi there"), "https://wa.me/923001234567?text=Hi%20there");
+assert.equal(deepLink("instagram", lead, "x"), "https://ig.me/m/noor.threads");
+assert.equal(deepLink("messenger", lead, "x"), null);
+
+assert.equal(
+  plainText("**Assalamu alaikum!**\nStore: [zz-demo.kyne.dev](zz-demo.kyne.dev). Hassan"),
+  "Assalamu alaikum!\nStore: zz-demo.kyne.dev. Hassan",
+);
+
+console.log("social signals: all checks passed");
+process.exit(0);

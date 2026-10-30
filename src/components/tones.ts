@@ -1,4 +1,4 @@
-import type { JobStatus, LeadStatus, OutreachStatus } from "@/lib/types";
+import type { JobStatus, LeadStatus, OutreachStatus, SocialStatus } from "@/lib/types";
 
 export type Tone =
   | "neutral"
@@ -53,4 +53,20 @@ export const OUTREACH_STATUS_TONE: Record<OutreachStatus, Tone> = {
   sent: "green",
   failed: "red",
   skipped: "neutral",
+};
+
+export const SOCIAL_STATUS_TONE: Record<SocialStatus, Tone> = {
+  found: "neutral",
+  enriched: "sky",
+  qualified: "indigo",
+  rejected: "neutral",
+  building: "amber",
+  demo_ready: "teal",
+  ready: "orange",
+  contacted: "indigo",
+  replied: "violet",
+  won: "green",
+  lost: "rose",
+  skipped: "neutral",
+  failed: "red",
 };

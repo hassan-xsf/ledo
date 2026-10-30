@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Lead } from "@/db/schema";
-import { aiAvailable, askJson } from "@/lib/ai";
+import { aiAvailable, askJson } from "@/providers/ai";
 import type { Settings } from "@/lib/settings";
 import { renderEmail, renderFormMessage, templateVars, type RenderedMessage } from "./templates";
 

@@ -2,6 +2,11 @@ import { runDiscoveryJob } from "@/lib/discovery";
 import { runScrapeJob } from "@/lib/scraper";
 import { runBuildJob, runBuildPollJob } from "@/lib/builder";
 import { runOutreachJob } from "@/lib/outreach";
+import { runSocialBuildJob } from "@/lib/social/build";
+import { runSocialDiscoverJob } from "@/lib/social/discover";
+import { runSocialDraftJob } from "@/lib/social/draft";
+import { runSocialEnrichJob } from "@/lib/social/enrich";
+import { runSocialQualifyJob } from "@/lib/social/qualify";
 import type { JobName, JobOptions, JobResult } from "@/lib/types";
 
 export interface JobDefinition {
@@ -49,4 +54,49 @@ export const JOBS: Record<JobName, JobDefinition> = {
     schedule: "*/15 * * * *",
     run: runOutreachJob,
   },
+  "social-discover": {
+    name: "social-discover",
+    label: "Social: discover",
+    description: "Find Instagram / Facebook sellers from the social sources (search, hashtags, Ad Library, accounts).",
+    schedule: "15 */3 * * *",
+    run: runSocialDiscoverJob,
+  },
+  "social-enrich": {
+    name: "social-enrich",
+    label: "Social: enrich",
+    description: "Fetch public profiles: followers, bio links, WhatsApp, recent posts and comments.",
+    schedule: "*/20 * * * *",
+    run: runSocialEnrichJob,
+  },
+  "social-qualify": {
+    name: "social-qualify",
+    label: "Social: qualify",
+    description: "Rules, pain score and the AI pass. Keeps real sellers with no website and buyers asking.",
+    schedule: "*/10 * * * *",
+    run: runSocialQualifyJob,
+  },
+  "social-build": {
+    name: "social-build",
+    label: "Social: build store",
+    description: "Request a store demo built from the seller's posts, and check pending builds.",
+    schedule: "*/5 * * * *",
+    run: runSocialBuildJob,
+  },
+  "social-draft": {
+    name: "social-draft",
+    label: "Social: draft",
+    description: "Pick the channel (WhatsApp, Messenger, DM) and write the message for the intern queue.",
+    schedule: "*/5 * * * *",
+    run: runSocialDraftJob,
+  },
 };
+
+/** "build-poll" -> "CRON_BUILD_POLL_SCHEDULE" */
+export function scheduleEnvKey(job: JobName): string {
+  return `CRON_${job.toUpperCase().replace(/-/g, "_")}_SCHEDULE`;
+}
+
+/** Schedule in use: Settings → Schedules, then the CRON_<JOB>_SCHEDULE env var, then the default above. */
+export function effectiveSchedule(job: JobName, saved?: Partial<Record<JobName, string>>): string {
+  return saved?.[job]?.trim() || process.env[scheduleEnvKey(job)]?.trim() || JOBS[job].schedule;
+}

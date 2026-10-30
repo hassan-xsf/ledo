@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "@/lib/load-env";
 import { count } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, settings } from "@/db/schema";

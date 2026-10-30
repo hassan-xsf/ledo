@@ -1,10 +1,11 @@
-import "dotenv/config";
+import "@/lib/load-env";
 import cron, { type ScheduledTask } from "node-cron";
 import { db } from "@/db";
 import { env } from "@/lib/env";
 import { closeBrowser } from "@/lib/outreach/form";
-import { JOBS } from "@/lib/pipeline/registry";
+import { JOBS, effectiveSchedule, scheduleEnvKey } from "@/lib/pipeline/registry";
 import { runJob, type JobTrigger, type RunJobOutcome } from "@/lib/pipeline/run-job";
+import { getSetting, type Settings } from "@/lib/settings";
 import { JOB_NAMES, type JobName } from "@/lib/types";
 
 /**
@@ -15,7 +16,8 @@ import { JOB_NAMES, type JobName } from "@/lib/types";
  *
  * Env:
  *   WORKER_JOBS=scrape,build          only schedule these jobs
- *   CRON_<JOB>_SCHEDULE="*\/5 * * * *"  override a schedule (e.g. CRON_BUILD_POLL_SCHEDULE)
+ *   CRON_<JOB>_SCHEDULE="*\/5 * * * *"  default schedule (e.g. CRON_BUILD_POLL_SCHEDULE);
+ *                                    Settings → Schedules wins and is reloaded every minute
  *   TZ=Europe/London                  timezone for schedules (and the send window)
  *   WORKER_SHUTDOWN_TIMEOUT_MS=120000 how long to wait for running jobs on shutdown
  */
@@ -29,7 +31,10 @@ const USAGE = `Usage: npm run worker [-- --once <job>]
 Env: WORKER_JOBS, CRON_<JOB>_SCHEDULE, TZ, WORKER_SHUTDOWN_TIMEOUT_MS`;
 
 const inFlight = new Set<Promise<unknown>>();
-const tasks: ScheduledTask[] = [];
+/** Scheduled task and the cron expression it was created with, per job. */
+const tasks = new Map<JobName, { task: ScheduledTask; expression: string }>();
+let reloadTimer: NodeJS.Timeout | undefined;
+const RELOAD_MS = 60_000;
 let shuttingDown = false;
 
 function log(message: string) {
@@ -47,13 +52,13 @@ function isJobName(value: string): value is JobName {
   return (JOB_NAMES as readonly string[]).includes(value);
 }
 
-/** "build-poll" -> "CRON_BUILD_POLL_SCHEDULE" */
-function scheduleEnvKey(job: JobName): string {
-  return `CRON_${job.toUpperCase().replace(/-/g, "_")}_SCHEDULE`;
-}
-
-function scheduleFor(job: JobName): string {
-  return process.env[scheduleEnvKey(job)]?.trim() || JOBS[job].schedule;
+async function savedSchedules(): Promise<Settings["schedules"]> {
+  try {
+    return await getSetting("schedules");
+  } catch (err) {
+    log(`could not read schedules from settings, using defaults: ${describeError(err)}`);
+    return {};
+  }
 }
 
 /** Jobs this worker runs: WORKER_JOBS if set, otherwise all of them. */
@@ -95,9 +100,9 @@ async function execute(job: JobName, trigger: JobTrigger): Promise<RunJobOutcome
 
 function printSchedule(jobs: JobName[], timezone: string) {
   const rows = jobs.map((job) => {
-    const task = tasks.find((t) => t.name === job);
-    const next = task?.getNextRun();
-    return [job, scheduleFor(job), next ? next.toISOString() : "-", JOBS[job].description];
+    const entry = tasks.get(job);
+    const next = entry?.task.getNextRun();
+    return [job, entry?.expression ?? "-", next ? next.toISOString() : "-", JOBS[job].description];
   });
   const header = ["JOB", "SCHEDULE", "NEXT RUN (UTC)", "DESCRIPTION"];
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
@@ -124,7 +129,8 @@ async function shutdown(signal: string) {
   }
   shuttingDown = true;
   log(`${signal} received, stopping schedules`);
-  await Promise.all(tasks.map((t) => t.stop()));
+  clearInterval(reloadTimer);
+  await Promise.all([...tasks.values()].map((t) => t.task.stop()));
 
   if (inFlight.size) {
     const timeoutMs = Number(process.env.WORKER_SHUTDOWN_TIMEOUT_MS) || 120_000;
@@ -148,27 +154,50 @@ async function runOnce(job: string) {
   process.exit(outcome && outcome.status !== "error" ? 0 : 1);
 }
 
-function startScheduler() {
+function schedule(job: JobName, expression: string) {
+  const task = cron.schedule(
+    expression,
+    async () => {
+      if (!shuttingDown) await execute(job, "cron");
+    },
+    { name: job, noOverlap: true, timezone: process.env.TZ || undefined },
+  );
+  task.on("execution:overlap", () => log(`[${job}] skipped: previous run still in progress`));
+  tasks.set(job, { task, expression });
+}
+
+/** Pick up schedule changes made in Settings without restarting the worker. */
+async function reloadSchedules(jobs: JobName[]) {
+  const saved = await savedSchedules();
+  for (const job of jobs) {
+    const expression = effectiveSchedule(job, saved);
+    const current = tasks.get(job);
+    if (current?.expression === expression || shuttingDown) continue;
+    if (!cron.validate(expression)) {
+      log(`[${job}] ignoring invalid schedule "${expression}"`);
+      continue;
+    }
+    await current?.task.stop();
+    schedule(job, expression);
+    log(`[${job}] schedule changed to "${expression}"`);
+  }
+}
+
+async function startScheduler() {
   const jobs = selectedJobs();
   const timezone = process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const saved = await savedSchedules();
 
   for (const job of jobs) {
-    const expression = scheduleFor(job);
+    const expression = effectiveSchedule(job, saved);
     if (!cron.validate(expression)) {
-      throw new Error(`Invalid cron expression for ${job} ("${expression}"); check ${scheduleEnvKey(job)}`);
+      throw new Error(`Invalid cron expression for ${job} ("${expression}"); check Settings → Schedules or ${scheduleEnvKey(job)}`);
     }
-    const task = cron.schedule(
-      expression,
-      async () => {
-        if (!shuttingDown) await execute(job, "cron");
-      },
-      { name: job, noOverlap: true, timezone: process.env.TZ || undefined },
-    );
-    task.on("execution:overlap", () => log(`[${job}] skipped: previous run still in progress`));
-    tasks.push(task);
+    schedule(job, expression);
   }
 
   printSchedule(jobs, timezone);
+  reloadTimer = setInterval(() => void reloadSchedules(jobs), RELOAD_MS);
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
@@ -184,7 +213,10 @@ function main() {
     void runOnce(args[onceIndex + 1] ?? "");
     return;
   }
-  startScheduler();
+  startScheduler().catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
 }
 
 process.on("unhandledRejection", (err) => log(`unhandled rejection: ${err instanceof Error ? err.stack : String(err)}`));

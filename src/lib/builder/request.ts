@@ -1,6 +1,6 @@
 import { and, isNotNull, like, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { leads, type Lead } from "@/db/schema";
+import { leads, socialLeads, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
 import { slugify } from "@/lib/pipeline/leads";
 import { demoUrlForSlug, type BuildRequest } from "./client";
@@ -10,7 +10,8 @@ export const BUILDER_CALLBACK_PATH = "/api/webhooks/builder";
 
 /** "Sophora Landscape LLC" -> "sophora-landscape-demo" (before uniqueness suffixing). */
 export function baseDemoSlug(lead: Pick<Lead, "id" | "businessName" | "domain">): string {
-  const name = slugify(lead.businessName) || slugify(lead.domain.split(".")[0] ?? "") || `lead-${lead.id}`;
+  // Kyne subdomains are max 32 chars: 24 + "-demo" + "-NN".
+  const name = slugify(lead.businessName, 24) || slugify(lead.domain.split(".")[0] ?? "", 24) || `lead-${lead.id}`;
   return `${name}-demo`;
 }
 
@@ -35,7 +36,22 @@ export async function uniqueDemoSlug(lead: Pick<Lead, "id" | "businessName" | "d
     .select({ slug: leads.demoSlug })
     .from(leads)
     .where(and(isNotNull(leads.demoSlug), like(leads.demoSlug, `${base}%`), ne(leads.id, lead.id)));
-  return nextFreeSlug(base, rows.map((r) => r.slug!));
+  return nextFreeSlug(base, [...rows.map((r) => r.slug!), ...(await takenSocialSlugs(base))]);
+}
+
+/** Demo slugs starting with `base` used by social leads (both kinds share one subdomain space). */
+export async function takenSocialSlugs(base: string, exceptId?: number): Promise<string[]> {
+  const rows = await db
+    .select({ slug: socialLeads.demoSlug })
+    .from(socialLeads)
+    .where(and(isNotNull(socialLeads.demoSlug), like(socialLeads.demoSlug, `${base}%`), exceptId ? ne(socialLeads.id, exceptId) : undefined));
+  return rows.map((r) => r.slug!);
+}
+
+/** Website-lead demo slugs starting with `base`. */
+export async function takenLeadSlugs(base: string): Promise<string[]> {
+  const rows = await db.select({ slug: leads.demoSlug }).from(leads).where(and(isNotNull(leads.demoSlug), like(leads.demoSlug, `${base}%`)));
+  return rows.map((r) => r.slug!);
 }
 
 /** Assemble the payload sent to the builder API. */

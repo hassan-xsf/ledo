@@ -4,6 +4,7 @@ import { createContext, useActionState, useContext, useEffect, useRef, useState,
 import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
 import { cn } from "@/components/cn";
 import { Button, type ButtonSize, type ButtonVariant } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import type { ActionResult, FormAction } from "@/app/actions/result";
 
 const PendingContext = createContext(false);
@@ -36,6 +37,8 @@ export function ActionForm({
   const [state, dispatch, pending] = useActionState(action, null);
   const [, startTransition] = useTransition();
   const formRef = useRef<HTMLFormElement>(null);
+  const confirmRef = useRef<HTMLDialogElement>(null);
+  const pendingData = useRef<FormData | null>(null);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -55,15 +58,39 @@ export function ActionForm({
         className={className}
         onSubmit={(e) => {
           e.preventDefault();
-          if (confirm && !window.confirm(confirm)) return;
           const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
           const fd = new FormData(e.currentTarget, submitter);
+          if (confirm) {
+            pendingData.current = fd;
+            confirmRef.current?.showModal();
+            return;
+          }
           startTransition(() => dispatch(fd));
         }}
       >
         {children}
         {showMessage && visible && state ? <FormMessage result={state} className={messageClassName} /> : null}
       </form>
+      {confirm ? (
+        <Dialog ref={confirmRef} title="Are you sure?" description={confirm}>
+          <div className="flex justify-end gap-2">
+            <Button size="md" onClick={() => confirmRef.current?.close()}>
+              Cancel
+            </Button>
+            <Button
+              size="md"
+              variant="danger"
+              onClick={() => {
+                confirmRef.current?.close();
+                const fd = pendingData.current;
+                if (fd) startTransition(() => dispatch(fd));
+              }}
+            >
+              Confirm
+            </Button>
+          </div>
+        </Dialog>
+      ) : null}
     </PendingContext.Provider>
   );
 }

@@ -4,7 +4,11 @@ import { env } from "@/lib/env";
 /**
  * Client for the in-house, self-hosted model.
  *
- * Speaks the OpenAI-compatible `POST {AI_BASE_URL}/chat/completions` API that
+ * Two transports:
+ *   - TheFreeLLM worker (AI_ENDPOINT + FREE_LLM_TOKEN): single-turn
+ *     `POST {AI_ENDPOINT} { query, system, max_tokens, temperature }` ->
+ *     `{ success, response }`; it rotates free Groq/Gemini/Mistral/... models.
+ *   - Otherwise the OpenAI-compatible `POST {AI_BASE_URL}/chat/completions` API that
  * vLLM, Ollama, llama.cpp and LM Studio all expose. While AI_MOCK=true (the
  * default) no request is made: each task supplies its own `mock()` so the
  * pipeline runs end to end without a model.
@@ -15,7 +19,13 @@ import { env } from "@/lib/env";
  */
 
 /** What the AI is used for. Shows up in logs. */
-export type AiTask = "label_form_fields" | "choose_contact_form" | "pick_contact_pages" | "write_outreach";
+export type AiTask =
+  | "label_form_fields"
+  | "choose_contact_form"
+  | "pick_contact_pages"
+  | "write_outreach"
+  | "qualify_social"
+  | "write_social";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -34,7 +44,7 @@ interface AskOptions<T> {
 
 export function aiMode(): "mock" | "live" | "off" {
   if (env.AI_MOCK) return "mock";
-  return env.AI_BASE_URL ? "live" : "off";
+  return env.AI_ENDPOINT || env.AI_BASE_URL ? "live" : "off";
 }
 
 export function aiAvailable(): boolean {
@@ -119,6 +129,11 @@ async function chat(
   return withSlot(async () => {
     const started = Date.now();
     try {
+      if (env.AI_ENDPOINT) {
+        const content = await freeLlm(messages, opts);
+        console.log(`[ai] ${task} ok in ${Date.now() - started}ms`);
+        return content;
+      }
       const res = await fetch(`${env.AI_BASE_URL.replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
         headers: {
@@ -147,6 +162,30 @@ async function chat(
       return null;
     }
   });
+}
+
+/**
+ * TheFreeLLM is single-turn, so a retry conversation (assistant reply +
+ * correction) is folded into one query under the same system prompt.
+ */
+async function freeLlm(messages: ChatMessage[], opts: { maxTokens?: number; temperature?: number }): Promise<string> {
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const turns = messages.filter((m) => m.role !== "system");
+  const query =
+    turns.length === 1
+      ? turns[0].content
+      : turns.map((m) => `${m.role === "user" ? "User" : "Your previous reply"}:\n${m.content}`).join("\n\n");
+  const res = await fetch(env.AI_ENDPOINT, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.FREE_LLM_TOKEN}` },
+    body: JSON.stringify({ query, system, max_tokens: opts.maxTokens ?? 800, temperature: opts.temperature ?? 0.2 }),
+    signal: AbortSignal.timeout(env.AI_TIMEOUT_MS),
+  });
+  const body = (await res.json().catch(() => ({}))) as { success?: boolean; response?: unknown; error?: string };
+  if (!res.ok || !body.success || typeof body.response !== "string") {
+    throw new Error(`TheFreeLLM HTTP ${res.status}: ${body.error ?? "no response"}`);
+  }
+  return body.response;
 }
 
 /** Pull the first JSON object out of a reply, tolerating code fences and chatter. */

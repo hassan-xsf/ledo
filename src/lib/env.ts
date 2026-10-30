@@ -35,6 +35,9 @@ const schema = z.object({
   PLAYWRIGHT_HEADLESS: bool(true),
 
   AI_MOCK: bool(true),
+  /** TheFreeLLM worker: POST {AI_ENDPOINT} { query, system, max_tokens, temperature }. Used instead of AI_BASE_URL when set. */
+  AI_ENDPOINT: z.string().default(""),
+  FREE_LLM_TOKEN: z.string().default(""),
   AI_BASE_URL: z.string().default(""),
   AI_API_KEY: z.string().default(""),
   AI_MODEL: z.string().default("default"),
@@ -44,5 +47,5 @@ const schema = z.object({
 
 export type Env = z.infer<typeof schema>;
 
-// Next.js loads .env itself; the worker and scripts import "dotenv/config" first.
+// Next.js loads .env itself; the worker and scripts import "@/lib/load-env" first.
 export const env: Env = schema.parse(process.env);

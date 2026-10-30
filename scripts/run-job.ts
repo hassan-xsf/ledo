@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "@/lib/load-env";
 import { db } from "@/db";
 import { closeBrowser } from "@/lib/outreach/form";
 import { runJob, type RunJobOutcome } from "@/lib/pipeline/run-job";

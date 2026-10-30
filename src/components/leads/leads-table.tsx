@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useMemo, useState, useTransition } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, Pause, Play, RotateCcw, Trash, Trophy, X } from "lucide-react";
 import { cn } from "@/components/cn";
 import { hostOf } from "@/components/format";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/input";
 import { FormMessage } from "@/components/ui/action-form";
+import { Dialog } from "@/components/ui/dialog";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { StatusPill } from "@/components/ui/status-pill";
 import { AttemptsCell, ContactCell, DomainLink } from "@/components/leads/lead-cells";
@@ -95,9 +96,13 @@ export function LeadsTable({
       return next;
     });
 
-  const runBulk = (action: string) => {
+  const deleteRef = useRef<HTMLDialogElement>(null);
+  const runBulk = (action: string, confirmed = false) => {
     if (selected.size === 0) return;
-    if (action === "delete" && !window.confirm(`Delete ${selected.size} lead(s) and their history? This cannot be undone.`)) return;
+    if (action === "delete" && !confirmed) {
+      deleteRef.current?.showModal();
+      return;
+    }
     const fd = new FormData();
     fd.set("action", action);
     fd.set("ids", [...selected].join(","));
@@ -227,6 +232,24 @@ export function LeadsTable({
           {showMsg && state ? <FormMessage result={state} className="ml-auto" /> : null}
         </div>
       )}
+
+      <Dialog ref={deleteRef} title={`Delete ${selected.size} lead(s)?`} description="Their history is deleted too. This cannot be undone.">
+        <div className="flex justify-end gap-2">
+          <Button size="md" onClick={() => deleteRef.current?.close()}>
+            Cancel
+          </Button>
+          <Button
+            size="md"
+            variant="danger"
+            onClick={() => {
+              deleteRef.current?.close();
+              runBulk("delete", true);
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -17,9 +17,10 @@ Everything is tracked in tables: leads, every status change, outreach messages a
 - Build a proper full project, not Artifacts or mockups. Using several agents in parallel is fine.
 - **In-house AI:**
   - Self-hosted and free to use, but keep calls sensible.
-  - It's mocked in `src/lib/ai.ts` until Hassan shares credentials.
-  - The client assumes an OpenAI-compatible `/chat/completions` API. If theirs differs, adapt `ai.ts`.
-- **Postgres:** Hassan will supply the connection URL later. Don't ask for it again and don't guess local passwords.
+  - It's mocked in `src/providers/ai.ts` until Hassan shares credentials.
+  - The client assumes an OpenAI-compatible `/chat/completions` API. If theirs differs, adapt `src/providers/ai.ts`.
+- **Postgres:** the `ledo` database on the Oracle VM (see `VPS.md` / `DB.md` in auto-whatsapp-email). `DATABASE_URL` and all keys are in `.env` (gitignored, copy it by hand to a new PC; template `.env.example`). `npm run db:migrate` uses the runtime migrator because drizzle-kit's migrate exits silently against that server.
+- **Providers:** free tiers or small credits only. Everything external lives in `src/providers/`.
 - **Git:** never add a Claude co-author trailer, and never mention Claude, Anthropic or AI assistance in commits, PRs or code comments.
 - **Repo:** `.env` is committed on purpose. It's a private repo and Hassan wants everything on the other PC.
 
@@ -37,7 +38,7 @@ Everything is tracked in tables: leads, every status change, outreach messages a
 
 | Path | What |
 |---|---|
-| `src/db/schema.ts` | Tables: campaigns, leads, lead_events, outreach_messages, job_runs, suppressions, settings |
+| `src/db/schema.ts` | Tables: campaigns, leads, lead_events, outreach_messages, job_runs, suppressions, settings, social_sources, social_leads, social_events, social_messages, provider_usage |
 | `src/lib/env.ts` | zod-validated env |
 | `src/lib/settings.ts` | DB-backed settings (sender, templates, limits, jobsEnabled, ai) |
 | `src/lib/pipeline/` | Lead claiming, locking, retries, and the job registry and runner |
@@ -45,7 +46,8 @@ Everything is tracked in tables: leads, every status change, outreach messages a
 | `src/lib/scraper/` | Crawl, robots, emails, forms, branding, AI assist |
 | `src/lib/builder/` | Builder API client, build and poll jobs, webhook handler |
 | `src/lib/outreach/` | Templates, AI copy, email, Playwright form filling |
-| `src/lib/ai.ts` | In-house AI client (mock, live or off), `askJson` and `askText` |
+| `src/providers/` | Every third-party service (AI, Google Places, Apify, search, Instagram, Facebook, hNotis) |
+| `src/lib/social/` | Social leads pipeline (Instagram / Facebook) |
 | `src/app/(dashboard)/` | Pages: overview, leads, lead detail, campaigns, jobs, outreach, settings |
 | `src/app/api/` | Cron triggers, builder webhook, health, leads, stats, unsubscribe |
 | `worker/index.ts` | Cron worker (`npm run worker`) |
@@ -98,13 +100,23 @@ Everything is tracked in tables: leads, every status change, outreach messages a
 - **Unreliable confirmations:** when a form gives no clear confirmation, the lead is emailed as well, so it may occasionally be contacted twice.
 - **Shutdown:** the worker's clean shutdown on stop is untested on Windows.
 
+## Social leads (added 2026-10-29)
+
+Instagram / Facebook sellers with no website; interns message them by hand from `/social`. See the README section. Verified end to end on the VPS database: search source, direct Instagram enrich, qualify (pain score 7), mock store build, draft, Mark sent, Got reply.
+
+Live keys (all in `.env`): TheFreeLLM, Serper, SerpAPI, Apify ($5/month, very limited; budget check reads Apify's real spend). Live runs so far: 8 Lahore sellers found via Serper, 4 enriched via Apify for $0.005 (2 had websites, 1 pre-filtered for free on the snippet).
+
+Findings while testing:
+- DuckDuckGo HTML works but rate limits after a few queries (soft limit, job is not marked failed). Bing ignores `site:` for scripts. Serper (2,500 free) or a self-hosted SearXNG are the reliable options.
+- Instagram's logged-out JSON endpoint answers 429 from Hassan's IP. The fallback reads the public link-preview HTML: name and counts only, no bio/posts. Real qualification needs Apify ($5/month free).
+
 ## Still needed from Hassan
 
 1. **Postgres URL:**
    - Put it in `.env` as `DATABASE_URL`.
    - Then run `npm run db:migrate`, `npm run db:seed` and an end-to-end test.
-2. **AI credentials:** set `AI_MOCK=false`, `AI_BASE_URL`, `AI_API_KEY` and `AI_MODEL`, then verify.
-3. **Google Places:** `GOOGLE_PLACES_API_KEY` with Places API (New) enabled.
+2. ~~AI credentials~~ Done: TheFreeLLM worker (`AI_ENDPOINT`, `FREE_LLM_TOKEN` in `.env`), verified.
+3. ~~Google Places~~ Not needed: campaigns use Serper Maps, then SerpAPI Maps (keys in `.env`, verified). Places stays as the last fallback.
 4. **Builder API:** `BUILDER_API_URL` and `BUILDER_API_KEY`, then set `BUILDER_MOCK=false`. The contract is in the README.
 5. **Email:** SMTP credentials.
 6. **Settings page:** replace the real WhatsApp number (placeholder `+00 000 000 0000`).

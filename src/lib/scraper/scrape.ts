@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { aiAvailable } from "@/lib/ai";
+import { aiAvailable } from "@/providers/ai";
 import { env } from "@/lib/env";
 import type { Branding, ContactForm } from "@/lib/types";
 import { chooseContactForm, labelUnknownFields, pageKey, suggestContactPages, unvisitedLinks } from "./ai-assist";

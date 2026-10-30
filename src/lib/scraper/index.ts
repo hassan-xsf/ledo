@@ -1,6 +1,6 @@
 import type { Lead } from "@/db/schema";
 import { claimLeads, isSuppressed, recordFailure, transitionLead } from "@/lib/pipeline/leads";
-import { aiAvailable } from "@/lib/ai";
+import { aiAvailable } from "@/providers/ai";
 import { getSetting } from "@/lib/settings";
 import type { JobOptions, JobResult } from "@/lib/types";
 import { scrapeSite, type ScrapeResult } from "./scrape";

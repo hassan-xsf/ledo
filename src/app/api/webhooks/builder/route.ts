@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { handleBuilderCallback, parseBuilderResponse } from "@/lib/builder";
 import { env } from "@/lib/env";
+import { handleSocialBuilderCallback } from "@/lib/social/build";
 import { bearerToken, matchesSecret } from "../../_lib/auth";
 import { errorMessage, jsonError } from "../../_lib/http";
 
@@ -30,6 +31,8 @@ const bodySchema = z.looseObject({
   url: z.string().optional(),
   demoUrl: z.string().optional(),
   error: z.unknown().optional(),
+  event: z.string().optional(),
+  videoUrl: z.string().optional(),
 });
 
 /** `{ data: {...} }` / `{ result: {...} }` envelopes, as the builder client accepts. */
@@ -50,6 +53,10 @@ function authorised(req: Request): boolean {
  * POST /api/webhooks/builder — the website builder reports a finished build.
  * Auth: `x-ledo-secret: BUILDER_WEBHOOK_SECRET` (or `Authorization: Bearer …`).
  * Body: `{ jobId, leadId, status: "ready" | "failed", url?, error? }`.
+ *
+ * Social store demos call back on `?kind=social` (leadId is a social lead id)
+ * and may also send `videoUrl` (screen recording) and `{ status|event: "viewed" }`
+ * when the seller opens the demo.
  */
 export async function POST(req: Request): Promise<Response> {
   if (!env.BUILDER_WEBHOOK_SECRET) return jsonError(503, "BUILDER_WEBHOOK_SECRET is not configured");
@@ -68,6 +75,24 @@ export async function POST(req: Request): Promise<Response> {
   const leadId = parsed.data.leadId ?? parsed.data.lead_id;
   const result = parseBuilderResponse(raw);
   if (!result.jobId && !leadId) return jsonError(400, "jobId (or id) or leadId is required");
+
+  if (new URL(req.url).searchParams.get("kind") === "social") {
+    const viewed = parsed.data.event === "viewed" || parsed.data.status?.toLowerCase() === "viewed";
+    if (!viewed && result.status === "pending") return Response.json({ ok: true, message: "Build still in progress; ignored" }, { status: 202 });
+    try {
+      const outcome = await handleSocialBuilderCallback({
+        jobId: result.jobId,
+        leadId,
+        status: viewed ? "viewed" : (result.status as "ready" | "failed"),
+        url: result.url,
+        videoUrl: parsed.data.videoUrl,
+        error: result.error,
+      });
+      return Response.json(outcome, { status: outcome.ok ? 200 : 404 });
+    } catch (err) {
+      return jsonError(500, errorMessage(err));
+    }
+  }
 
   if (result.status === "pending") {
     return Response.json({ ok: true, message: "Build still in progress; ignored" }, { status: 202 });

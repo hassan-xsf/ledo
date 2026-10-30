@@ -48,7 +48,7 @@ flowchart LR
 
 ```
             ┌──────────────── worker (node-cron) ─────────────────┐     ┌──── web (Next.js) ─────┐
-            │ discover  scrape  build  build-poll  outreach       │     │ dashboard (Basic auth) │
+            │ discover  scrape  build  build-poll  outreach       │     │ dashboard (login)      │
             └───────────────┬─────────────────────────────────────┘     │ /api/cron/* (Bearer)   │
                             │ runJob(): advisory lock + job_runs row    │ /api/webhooks/builder  │
                             ▼                                           │ /api/leads, /api/stats │
@@ -131,7 +131,7 @@ npm run worker                      # cron worker (separate terminal)
 | `DATABASE_URL` | (required) | Postgres connection string. |
 | `APP_URL` | `http://localhost:3000` | Public base URL. Used for unsubscribe links and the builder callback URL. |
 | `CRON_SECRET` | (empty) | Bearer token for `/api/cron/*` and the REST API. Also signs unsubscribe tokens. **Set it.** |
-| `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / (empty) | Dashboard HTTP Basic auth. If the password is empty, the dashboard is **open** (a warning is logged). |
+| `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / (empty) | Dashboard login on `/login` (30-day cookie; a Basic auth header also works for scripts). If the password is empty, the dashboard is **open** (a warning is logged). |
 | `GOOGLE_PLACES_API_KEY` | (empty) | Google Places API (New) key for discovery. |
 | `SCRAPER_USER_AGENT` | LedoBot UA | User agent the scraper sends. |
 | `SCRAPER_TIMEOUT_MS` / `SCRAPER_MAX_PAGES` | `15000` / `6` | Per-page timeout and pages crawled per site. |
@@ -209,7 +209,7 @@ The command prints the outcome as JSON and exits non-zero if the job errored. CL
 | `POST /api/unsubscribe/:token` | signed token | RFC 8058 one-click unsubscribe. |
 | `GET /u/:token` | signed token | Unsubscribe page. |
 
-Everything else, including the dashboard and its server actions, sits behind HTTP Basic auth in `src/middleware.ts`.
+Everything else, including the dashboard and its server actions, sits behind the `/login` session (or a Basic auth header) in `src/middleware.ts`.
 
 Secrets are compared in constant time. If `CRON_SECRET` is empty, the cron routes return `503` and refuse to run.
 
@@ -450,14 +450,55 @@ Any scheduler can drive Ledo through the HTTP routes, for example a crontab line
 
 ---
 
+## Social leads (Instagram and Facebook)
+
+Sellers who run their business from an Instagram account or Facebook Page with
+no real website. The demo is a store built from their own posts, and an intern
+sends the message by hand from the **Social leads** queue.
+
+Only public, logged-out data is used, through providers. No Instagram or
+Facebook login is ever used, least of all the account the intern sends from.
+
+```
+found ─enrich─▶ enriched ─qualify─▶ qualified ─build─▶ demo_ready ─draft─▶ ready ─intern─▶ contacted ─▶ replied / won / lost
+  └────────────── rejected (reason stored) ◀──┘                                  └─▶ skipped (reason feeds the AI)
+```
+
+| Job | Default | What it does |
+| --- | --- | --- |
+| `social-discover` | `15 */3 * * *` | Runs each active source (Settings → Social leads): search-engine queries (`site:instagram.com "DM to order" "Lahore"`), hashtags, Ad Library advertisers with a message button, or the tags and commenters of supplier / big niche accounts. |
+| `social-enrich` | `*/20 * * * *` | Public profile: followers, bio links, WhatsApp, business email/phone, recent posts and comments. Search-snippet follower counts pre-filter for free first. |
+| `social-qualify` | `*/10 * * * *` | Rules (followers, no real website, posted in N days, pain score) then the AI pass (real seller, niche, market, language, products and prices). Qualified leads add their lookalikes. |
+| `social-build` | `*/5 * * * *` | Asks the builder for a `social_store` demo (payload adds handle, products, posts) and polls pending builds. Webhook: `/api/webhooks/builder?kind=social`, which also accepts `videoUrl` and `{ "status": "viewed" }`. |
+| `social-draft` | `*/5 * * * *` | Picks the channel (WhatsApp if a number is advertised, Messenger for an active Page, Instagram DM otherwise) and writes the draft. |
+
+**Intern workflow** (`/social`): opening, editing or copying a row claims it for
+`claimMinutes`, so two people never message the same seller. *Open WhatsApp*
+opens `wa.me/<number>?text=…` (Messenger `m.me/<page>`, DM `ig.me/m/<handle>`).
+*Mark sent* stores the final text and schedules a follow-up (day 3 by default).
+*Skip* asks for a reason. *Got reply* logs it with a category, and *interested*
+pings Hassan through hNotis. *Email instead* uses SMTP when the account shows a
+business email.
+
+Interns sign in with `TEAM_USERS="ali:pass,sara:pass"` and only see `/social`.
+
+**Providers** live in `src/providers/` and are listed with costs and this
+month's usage in Settings → Providers. Keys can be saved there or set in env.
+Every Apify run's cost is logged and jobs stop at `apifyMonthlyBudgetUsd`.
+
+**Schedules** for every job can be edited in Settings → Schedules. The worker
+reloads them every minute.
+
 ## Project layout
 
 ```
-src/app/(dashboard)/     dashboard UI (Basic auth)
+src/app/(dashboard)/     dashboard UI (login required)
+src/providers/           every third-party service: AI, Google Places, Apify, search engines, Instagram, Facebook, hNotis
+src/lib/social/          social leads: discover, enrich, qualify, build, draft (signals.check.ts = self-check)
 src/app/api/             cron, webhook, health, REST and one-click unsubscribe routes
 src/app/api/_lib/        shared auth, HTTP and unsubscribe helpers
 src/app/u/[token]/       public unsubscribe page and server action
-src/middleware.ts        Basic auth for everything except machine and public routes
+src/middleware.ts        login for everything except machine and public routes
 src/db/                  Drizzle schema and client
 src/lib/pipeline/        job registry, runJob, lead state helpers
 src/lib/discovery|scraper|builder|outreach/   the three phases

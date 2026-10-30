@@ -22,11 +22,11 @@ export interface DiscoveryPage {
   nextCursor: string | null;
 }
 
-/** A source of businesses (Google Places today; others can be added). */
+/** A source of businesses: Serper Maps, SerpAPI Maps or Google Places (src/providers). */
 export interface DiscoveryProvider {
   /** Stored as leads.source. */
   name: string;
   /** Why the provider can't run (e.g. missing API key), or null when ready. */
-  unavailableReason(): string | null;
+  unavailableReason(): string | null | Promise<string | null>;
   search(search: DiscoverySearch): Promise<DiscoveryPage>;
 }

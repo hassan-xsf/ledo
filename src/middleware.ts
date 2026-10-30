@@ -1,13 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { checkLogin, SESSION_COOKIE, verifySession, type Role } from "@/lib/session";
 
 /**
- * HTTP Basic auth for the dashboard (ADMIN_USER / ADMIN_PASSWORD).
+ * Dashboard login: the admin (ADMIN_USER / ADMIN_PASSWORD) plus interns from
+ * TEAM_USERS="ali:pass1,sara:pass2", signed in on /login (session cookie, see
+ * src/lib/session.ts). A Basic auth header is still accepted for scripts, but
+ * the browser is never asked for one. Interns only see the Social queue. The
+ * signed-in name is passed on as the x-ledo-user header (used for claims and
+ * "sent by"); any client-sent copy is dropped.
  * Machine and public routes are skipped: they authenticate themselves
  * (CRON_SECRET, webhook secret, signed unsubscribe token) or are public.
  * Runs on the Edge runtime, so no Node imports here.
  */
 
-/** Exact paths, or prefixes followed by "/", that bypass Basic auth. */
+/** Exact paths, or prefixes followed by "/", that bypass the login. */
 const PUBLIC_PATHS = [
   "/api/cron",
   "/api/webhooks",
@@ -16,19 +22,11 @@ const PUBLIC_PATHS = [
   "/api/leads",
   "/api/stats",
   "/u",
+  "/login",
 ];
 
 function isPublic(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
-
-/** Compare without short-circuiting on the first differing character. */
-function safeEqual(a: string, b: string): boolean {
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
-  }
-  return diff === 0;
 }
 
 function decodeBasic(header: string | null): { user: string; password: string } | null {
@@ -46,6 +44,21 @@ function decodeBasic(header: string | null): { user: string; password: string } 
 
 let warnedOpen = false;
 
+/** Paths an intern may open (prefix match). */
+const INTERN_PATHS = ["/social"];
+
+/** Continue with the identity headers set (and client-sent ones removed). */
+function pass(req: NextRequest, who?: { user: string; role: Role }): NextResponse {
+  const headers = new Headers(req.headers);
+  headers.delete("x-ledo-user");
+  headers.delete("x-ledo-role");
+  if (who) {
+    headers.set("x-ledo-user", who.user);
+    headers.set("x-ledo-role", who.role);
+  }
+  return NextResponse.next({ request: { headers } });
+}
+
 /**
  * RFC 8058 one-click: mail clients POST to the List-Unsubscribe URL (/u/<token>).
  * The page's own form posts there too, but as a server action (Next-Action
@@ -59,29 +72,35 @@ function oneClickRewrite(req: NextRequest): NextResponse | null {
   return NextResponse.rewrite(url);
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const rewrite = oneClickRewrite(req);
   if (rewrite) return rewrite;
-  if (isPublic(req.nextUrl.pathname)) return NextResponse.next();
+  if (isPublic(req.nextUrl.pathname)) return pass(req);
 
-  const password = process.env.ADMIN_PASSWORD ?? "";
-  const user = process.env.ADMIN_USER || "admin";
-  if (!password) {
+  if (!process.env.ADMIN_PASSWORD) {
     if (!warnedOpen) {
       warnedOpen = true;
       console.warn("[auth] ADMIN_PASSWORD is empty: the dashboard is open to anyone who can reach it.");
     }
-    return NextResponse.next();
+    return pass(req, { user: process.env.ADMIN_USER || "admin", role: "admin" });
   }
 
-  const creds = decodeBasic(req.headers.get("authorization"));
-  if (creds && safeEqual(creds.user, user) && safeEqual(creds.password, password)) {
-    return NextResponse.next();
+  const basic = decodeBasic(req.headers.get("authorization"));
+  const account = (await verifySession(req.cookies.get(SESSION_COOKIE)?.value)) ?? (basic && checkLogin(basic.user, basic.password));
+  if (account?.role === "admin") return pass(req, account);
+  if (account) {
+    const { pathname } = req.nextUrl;
+    if (!INTERN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+      return NextResponse.redirect(new URL("/social", req.url));
+    }
+    return pass(req, account);
   }
-  return new NextResponse("Authentication required", {
-    status: 401,
-    headers: { "WWW-Authenticate": 'Basic realm="Ledo", charset="UTF-8"' },
-  });
+  if (req.method !== "GET" || req.nextUrl.pathname.startsWith("/api/")) {
+    return new NextResponse("Sign in required", { status: 401 });
+  }
+  const login = new URL("/login", req.url);
+  login.searchParams.set("next", req.nextUrl.pathname + req.nextUrl.search);
+  return NextResponse.redirect(login);
 }
 
 export const config = {

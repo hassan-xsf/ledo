@@ -73,7 +73,8 @@ export interface BuildStatusResponse {
   error?: string;
 }
 
-const REQUEST_TIMEOUT_MS = 30_000;
+// Kyne Studio generates and publishes in the same call (AI + image copies): 10-60s.
+const REQUEST_TIMEOUT_MS = 120_000;
 const STATUS_TIMEOUT_MS = 15_000;
 
 /** True when builds can be requested (real API configured, or mock mode). */
@@ -92,7 +93,7 @@ export function demoUrlForSlug(slug: string): string {
 }
 
 /** Ask the builder for a demo site. Throws on transport errors, non-2xx and unusable bodies. */
-export async function requestBuild(payload: BuildRequest): Promise<BuildResponse> {
+export async function requestBuild(payload: Pick<BuildRequest, "slug" | "expectedUrl"> & object): Promise<BuildResponse> {
   if (env.BUILDER_MOCK) {
     return { status: "ready", url: demoUrlForSlug(payload.slug), jobId: `mock-${payload.slug}` };
   }

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { env } from "@/lib/env";
-import type { DiscoveryPage, DiscoveryProvider, DiscoverySearch } from "./provider";
+import type { DiscoveryPage, DiscoveryProvider, DiscoverySearch } from "@/lib/discovery/provider";
 
 const ENDPOINT = "https://places.googleapis.com/v1/places:searchText";
 
