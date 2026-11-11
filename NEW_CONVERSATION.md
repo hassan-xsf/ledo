@@ -55,7 +55,11 @@ Some notes in `CONVERSATION.md` are out of date. This file is newer and wins.
 
 ## Production (2026-11-12)
 
-- Oracle VM, `~/ledo` (git clone over the `github.com-ledo` deploy key). URL: https://ledo.ihassn.com (Cloudflare proxied → nginx `/etc/nginx/sites-available/ledo`, wildcard `*.ihassn.com` origin cert → `127.0.0.1:3010`).
+- Oracle VM, `~/ledo` (git clone over the `github.com-ledo` deploy key). URL: https://ledo.kyne.dev.
+  - Cloudflare Tunnel `ledo` (id `6185d87a-eef5-41e3-bf4a-0119764d2165`, systemd `cloudflared`) sends `ledo.kyne.dev` straight to `127.0.0.1:3010`. No nginx and no open port.
+  - DNS: CNAME `ledo` → `6185d87a-eef5-41e3-bf4a-0119764d2165.cfargotunnel.com` (proxied).
+  - Worker route `ledo.kyne.dev/*` has no script, so Kyne Studio's `*.kyne.dev/*` wildcard skips it. Don't delete that route.
+  - Never use `ledo` as a demo slug: it would publish in KV but never be served.
 - systemd: `ledo-web` (`next start -p 3010`) and `ledo-worker` (TZ America/Chicago). Run only ONE worker; don't also run `npm run worker` locally.
 - `~/ledo.prod.env` overrides the repo `.env`: DATABASE_URL on 127.0.0.1, SEARXNG_URL `http://127.0.0.1:8888`, APP_URL, NODE_ENV.
 - Chromium (Playwright) is installed for the contact-form sender.
