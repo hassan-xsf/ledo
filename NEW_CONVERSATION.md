@@ -56,8 +56,7 @@ Some notes in `CONVERSATION.md` are out of date. This file is newer and wins.
 ## Production (2026-11-12)
 
 - Oracle VM, `~/ledo` (git clone over the `github.com-ledo` deploy key). URL: https://ledo.kyne.dev.
-  - Cloudflare Tunnel `ledo` (id `6185d87a-eef5-41e3-bf4a-0119764d2165`, systemd `cloudflared`) sends `ledo.kyne.dev` straight to `127.0.0.1:3010`. No nginx and no open port.
-  - DNS: CNAME `ledo` → `6185d87a-eef5-41e3-bf4a-0119764d2165.cfargotunnel.com` (proxied).
+  - Same setup as the other apps on the box: DNS A record `ledo` → `84.13.154.42` (proxied, Full strict), then nginx (`/etc/nginx/sites-available/ledo`) with the wildcard `*.kyne.dev` origin cert (`/etc/nginx/ssl/kyne.dev.{pem,key}`), proxying to `127.0.0.1:3010`.
   - Worker route `ledo.kyne.dev/*` has no script, so Kyne Studio's `*.kyne.dev/*` wildcard skips it. Don't delete that route.
   - Never use `ledo` as a demo slug: it would publish in KV but never be served.
 - systemd: `ledo-web` (`next start -p 3010`) and `ledo-worker` (TZ America/Chicago). Run only ONE worker; don't also run `npm run worker` locally.
