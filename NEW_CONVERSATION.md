@@ -53,6 +53,16 @@ Some notes in `CONVERSATION.md` are out of date. This file is newer and wins.
   - **Haleema** (social store): 33-flaxen, kept.
 - How to rebuild one lead: set its status back to `qualified`, then run `npm run job -- build --limit 1`.
 
+## Production (2026-11-12)
+
+- Oracle VM, `~/ledo` (git clone over the `github.com-ledo` deploy key). URL: https://ledo.ihassn.com (Cloudflare proxied → nginx `/etc/nginx/sites-available/ledo`, wildcard `*.ihassn.com` origin cert → `127.0.0.1:3010`).
+- systemd: `ledo-web` (`next start -p 3010`) and `ledo-worker` (TZ America/Chicago). Run only ONE worker; don't also run `npm run worker` locally.
+- `~/ledo.prod.env` overrides the repo `.env`: DATABASE_URL on 127.0.0.1, SEARXNG_URL `http://127.0.0.1:8888`, APP_URL, NODE_ENV.
+- Chromium (Playwright) is installed for the contact-form sender.
+- Auto-send: Settings → Limits → "Auto-submit contact forms" / "Auto-send emails", both off by default. Off = the worker sends nothing; a person's Send button and the extension's Mark sent still work.
+- Redeploy: `ssh ... 'cd ~/ledo && git pull && npm ci && npm run build && npm run db:migrate && sudo systemctl restart ledo-web ledo-worker'` (`db:migrate` needs `set -a; . ~/ledo.prod.env`).
+- Logs: `journalctl -u ledo-worker -f`, `journalctl -u ledo-web -f`.
+
 ## Commands
 
 ```bash
