@@ -48,7 +48,7 @@ export async function login(serverUrl: string, user: string, password: string) {
   try {
     new URL(base);
   } catch {
-    throw new ApiError("Enter a full server URL, like http://localhost:3000", 0, "bad_url");
+    throw new ApiError("Enter a full server URL, like https://ledo.ihassn.com", 0, "bad_url");
   }
   const data = await request(base + "/api/ext/login", {
     method: "POST",

@@ -93,14 +93,14 @@ export async function middleware(req: NextRequest) {
   if (account) {
     const { pathname } = req.nextUrl;
     if (!INTERN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
-      return NextResponse.redirect(new URL("/social", req.url));
+      return NextResponse.redirect(new URL("/social", origin(req)));
     }
     return pass(req, account);
   }
   if (req.method !== "GET" || req.nextUrl.pathname.startsWith("/api/")) {
     return new NextResponse("Sign in required", { status: 401 });
   }
-  const login = new URL("/login", req.url);
+  const login = new URL("/login", origin(req));
   login.searchParams.set("next", req.nextUrl.pathname + req.nextUrl.search);
   return NextResponse.redirect(login);
 }
@@ -109,3 +109,8 @@ export const config = {
   // Everything except Next's static assets and favicon/robots.
   matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt).*)"],
 };
+
+/** Behind nginx, req.url carries the listen address; APP_URL is the public one. */
+function origin(req: NextRequest): string {
+  return process.env.APP_URL || req.url;
+}

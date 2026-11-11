@@ -22,7 +22,7 @@ function useStore() {
 export function App() {
   const store = useStore();
   if (!store) return null;
-  if (!store.auth) return <SignIn defaultUrl={store.serverUrl ?? "http://localhost:3000"} />;
+  if (!store.auth) return <SignIn defaultUrl={store.serverUrl ?? "https://ledo.ihassn.com"} />;
   const on = store.on !== false;
   return (
     <div className="flex min-h-screen flex-col">
@@ -70,7 +70,7 @@ function SignIn({ defaultUrl }: { defaultUrl: string }) {
         <p className="mt-1 text-[13px] text-muted">Use your Ledo team login.</p>
         <form onSubmit={submit} className="mt-6 space-y-4">
           <Field label="Server">
-            <input className={inputCls} value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="http://localhost:3000" spellCheck={false} />
+            <input className={inputCls} value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="https://ledo.ihassn.com" spellCheck={false} />
           </Field>
           <Field label="Username">
             <input className={inputCls} value={user} onChange={(e) => setUser(e.target.value)} autoFocus autoComplete="username" required />
