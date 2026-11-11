@@ -1,4 +1,5 @@
 import { env } from "@/lib/env";
+import { getSetting, themeFor } from "@/lib/settings";
 import type { Branding } from "@/lib/types";
 
 /**
@@ -93,7 +94,11 @@ export function demoUrlForSlug(slug: string): string {
 }
 
 /** Ask the builder for a demo site. Throws on transport errors, non-2xx and unusable bodies. */
-export async function requestBuild(payload: Pick<BuildRequest, "slug" | "expectedUrl"> & object): Promise<BuildResponse> {
+export async function requestBuild(
+  payload: Pick<BuildRequest, "slug" | "expectedUrl"> & { niche?: string | null; kind?: string },
+): Promise<BuildResponse> {
+  // Which Kyne theme family builds it (Settings → Niches).
+  const category = themeFor(await getSetting("niches"), payload.niche, payload.kind === "social_store" ? "social" : "website");
   if (env.BUILDER_MOCK) {
     return { status: "ready", url: demoUrlForSlug(payload.slug), jobId: `mock-${payload.slug}` };
   }
@@ -101,7 +106,7 @@ export async function requestBuild(payload: Pick<BuildRequest, "slug" | "expecte
 
   const body = await callBuilder(env.BUILDER_API_URL, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, category }),
     timeoutMs: REQUEST_TIMEOUT_MS,
   });
   const parsed = parseBuilderResponse(body.data, body.status);

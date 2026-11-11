@@ -38,7 +38,7 @@ const TYPE_HELP: Record<SocialSourceType, { label: string; help: string; keyword
   },
   accounts: {
     label: "Supplier / big accounts",
-    help: "Who wholesalers, fabric/packaging/print suppliers or big niche accounts tag, and who comments on their posts. The densest list of real small sellers.",
+    help: "Who wholesalers, fabric/packaging/print suppliers or big niche accounts tag in their posts. The densest list of real small sellers.",
     keywords: "",
     cost: "Tags: free with the profile fetch. Commenters: Apify credits",
   },
@@ -206,7 +206,7 @@ export function SocialRulesForm({ social }: { social: Settings["social"] }) {
 
       <Section title="Pace and team">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {num("dailySendTarget", "Daily send target", "Shown to interns")}
+          {num("dailySendTarget", "Daily cap per platform", "New contacts per day on Instagram and on Facebook each; the To send queue hides a platform once it hits this")}
           {num("followUpDays", "Follow up after (days)")}
           {num("maxFollowUps", "Max follow-ups")}
           {num("claimMinutes", "Claim expires (min)", "A row opened by an intern is hidden from others this long")}

@@ -25,6 +25,7 @@ import {
   parseSocialFilters,
   queueCounts,
   recentEvents,
+  contactedTodayByPlatform,
   sentToday,
   socialStatusCounts,
   type QueueTab,
@@ -81,8 +82,12 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(String(sp.tab)) ? (sp.tab as Tab) : "send";
   const [user, settings] = await Promise.all([currentUser(), getSettings()]);
-  const [counts, today] = await Promise.all([queueCounts(user.name, settings.social.claimMinutes), sentToday(user.name)]);
   const target = settings.social.dailySendTarget;
+  const [counts, today, byPlatform] = await Promise.all([
+    queueCounts(user.name, settings.social.claimMinutes, target),
+    sentToday(user.name),
+    contactedTodayByPlatform(),
+  ]);
 
   const tabs: TabItem[] = [
     { key: "send", label: "To send", count: counts.send, href: href({ tab: "send" }), tone: "amber" },
@@ -100,7 +105,8 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
         actions={
           <div className="flex items-baseline gap-3 font-mono text-[13px] text-muted">
             <span>
-              Today <span className="font-semibold text-fg">{today.all}</span> / {target} sent
+              Today IG <span className="font-semibold text-fg">{byPlatform.instagram}</span> / {target} · FB{" "}
+              <span className="font-semibold text-fg">{byPlatform.facebook}</span> / {target}
             </span>
             <span className="text-subtle">you {today.mine}</span>
           </div>
@@ -122,7 +128,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
 
 async function Queue({ tab, user }: { tab: QueueTab; user: string }) {
   const settings = await getSettings();
-  const rows = await listQueue(tab, user, settings.social.claimMinutes);
+  const rows = await listQueue(tab, user, settings.social.claimMinutes, settings.social.dailySendTarget);
   const ids = rows.map((r) => r.id);
   const [replies, sent] = await Promise.all([
     tab === "replied" ? lastMessages(ids, "in") : Promise.resolve(new Map()),

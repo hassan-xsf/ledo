@@ -1,0 +1,533 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Check, Copy, ExternalLink, Link2, MousePointerClick, PartyPopper, RefreshCw, Send, TriangleAlert, Users, Wand2,
+} from "lucide-react";
+import { ApiError, call } from "../api";
+import { extractSnapshot } from "../snapshot";
+import { addBuild, removeBuild } from "../storage";
+import { IN_PROGRESS, type Channel, type LeadCard, type Me, type Page, type Snapshot, type SourceKind } from "../types";
+import {
+  Avatar, Button, CHANNELS, Card, ErrorBox, Field, IconButton, PlatformIcon, Skeleton, Spinner, StagePill,
+  copyText, cx, defaultChannel, fmtFollowers, inputCls, leadPlatform, openTab, useToast,
+} from "./ui";
+
+type ActiveTab = { id: number; url: string };
+
+/** Active tab of this window; re-reads (debounced) on tab switch and URL change, including SPA navigations. */
+function useActiveTab() {
+  const [tab, setTab] = useState<ActiveTab | null>(null);
+  useEffect(() => {
+    let timer: number | undefined;
+    const read = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (t?.id == null) return;
+        setTab((prev) => (prev && prev.id === t.id && prev.url === (t.url ?? "") ? prev : { id: t.id!, url: t.url ?? "" }));
+      }, 350);
+    };
+    const onUpdated = (_id: number, info: chrome.tabs.OnUpdatedInfo) => (info.url || info.status === "complete") && read();
+    read();
+    chrome.tabs.onActivated.addListener(read);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    return () => {
+      clearTimeout(timer);
+      chrome.tabs.onActivated.removeListener(read);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+    };
+  }, []);
+  return tab;
+}
+
+type Lookup = { state: "loading" } | { state: "error"; message: string } | { state: "done"; page: Page };
+
+export function ThisPage({ me }: { me: Me }) {
+  const tab = useActiveTab();
+  const [lookup, setLookup] = useState<Lookup>({ state: "loading" });
+  const [lead, setLead] = useState<LeadCard | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const lastRecreate = useRef<RecreateArgs | null>(null);
+
+  useEffect(() => {
+    if (!tab) return;
+    let stale = false;
+    setLead(null);
+    if (!/^https?:\/\//.test(tab.url)) {
+      setLookup({ state: "done", page: { kind: "unsupported" } });
+      return;
+    }
+    setLookup({ state: "loading" });
+    call<{ page: Page; lead: LeadCard | null }>(`/api/ext/lookup?url=${encodeURIComponent(tab.url)}`)
+      .then((r) => {
+        if (stale) return;
+        setLookup({ state: "done", page: r.page });
+        setLead(r.lead);
+      })
+      .catch((e) => !stale && setLookup({ state: "error", message: e.message }));
+    return () => void (stale = true);
+  }, [tab?.id, tab?.url, nonce]);
+
+  async function recreate(args: RecreateArgs) {
+    lastRecreate.current = args;
+    let snapshot: Snapshot | undefined;
+    try {
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: args.tabId }, func: extractSnapshot });
+      snapshot = res?.result as Snapshot | undefined;
+    } catch {
+      /* page can't be scripted (store pages, PDFs…): Ledo scrapes it server-side instead */
+    }
+    try {
+      const r = await call<{ lead: LeadCard }>("/api/ext/recreate", {
+        body: { url: args.url, kind: args.kind, niche: args.niche || undefined, slug: args.slug || undefined, snapshot },
+      });
+      await addBuild({ kind: r.lead.kind, id: r.lead.id, name: r.lead.name });
+      setLead(r.lead);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "already_a_lead" && e.data?.lead) return setLead(e.data.lead);
+      throw e;
+    }
+  }
+
+  if (!tab || lookup.state === "loading")
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-3 p-1">
+          <Skeleton className="h-10 w-10 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-3.5 w-2/3" />
+            <Skeleton className="h-3 w-1/3" />
+          </div>
+        </div>
+        <Skeleton className="h-48" />
+      </div>
+    );
+
+  if (lookup.state === "error")
+    return (
+      <div className="space-y-3">
+        <ErrorBox>{lookup.message}</ErrorBox>
+        <Button onClick={() => setNonce((n) => n + 1)}>
+          <RefreshCw className="h-4 w-4" /> Try again
+        </Button>
+      </div>
+    );
+
+  const page = lookup.page;
+  if (page.kind === "unsupported")
+    return (
+      <div className="flex animate-fade-in flex-col items-center px-4 py-14 text-center">
+        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-2 ring-1 ring-border-strong">
+          <MousePointerClick className="h-5 w-5 text-muted" />
+        </div>
+        <h2 className="mt-4 text-[15px] font-semibold">Nothing to do here</h2>
+        <p className="mt-1 max-w-[260px] text-[13px] text-muted">Open a business's website, Instagram profile or Facebook page.</p>
+      </div>
+    );
+
+  return (
+    <div className="space-y-3">
+      <PageStrip page={page} />
+      {lead ? (
+        <LeadView
+          key={`${lead.kind}:${lead.id}`}
+          lead={lead}
+          me={me}
+          onLead={setLead}
+          onRetry={() => recreate(lastRecreate.current ?? { tabId: tab.id, url: tab.url, kind: page.kind as SourceKind, niche: "", slug: "" })}
+        />
+      ) : (
+        <RecreateCard key={tab.url} page={page} me={me} onSubmit={(a) => recreate({ ...a, tabId: tab.id, url: tab.url })} />
+      )}
+    </div>
+  );
+}
+
+const pageTitle = (p: Page) => p.name || (p.handle ? `@${p.handle}` : p.domain) || "This page";
+const KIND_LABEL: Record<SourceKind, string> = { website: "Website", instagram: "Instagram", facebook: "Facebook" };
+
+function PageStrip({ page }: { page: Page }) {
+  const sub = page.kind === "website" ? page.domain : page.handle ? `@${page.handle}` : undefined;
+  return (
+    <div className="flex animate-fade-in items-center gap-2.5 px-1 text-xs text-muted">
+      <span className="flex h-6 w-6 items-center justify-center rounded-md bg-surface-2 ring-1 ring-border">
+        <PlatformIcon kind={page.kind} className="h-3.5 w-3.5" />
+      </span>
+      <span className="truncate">
+        {KIND_LABEL[page.kind as SourceKind]} {sub && <span className="text-subtle">· {sub}</span>}
+      </span>
+    </div>
+  );
+}
+
+/* ---------- recreate ---------- */
+
+type RecreateArgs = { tabId: number; url: string; kind: SourceKind; niche: string; slug: string };
+
+export const sanitizeSlug = (s: string) =>
+  s.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+/, "").slice(0, 32);
+
+function RecreateCard({ page, me, onSubmit }: { page: Page; me: Me; onSubmit: (a: Omit<RecreateArgs, "tabId" | "url">) => Promise<void> }) {
+  const [kind, setKind] = useState<SourceKind>(page.kind as SourceKind);
+  const [niche, setNiche] = useState("");
+  const [slug, setSlug] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const autoSlug = sanitizeSlug(`${pageTitle(page).replace(/^@/, "").slice(0, 26)}-demo`).replace(/-+$/, "") || "auto";
+  const finalSlug = slug.replace(/-+$/, "");
+
+  async function submit() {
+    if (finalSlug && finalSlug.length < 3) return setError("Custom link needs at least 3 characters.");
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit({ kind, niche, slug: finalSlug });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b border-border bg-[radial-gradient(ellipse_at_top_left,rgb(52_211_153/.10),transparent_70%)] p-4">
+        <div className="flex items-start gap-3">
+          <Avatar name={pageTitle(page)} className="h-10 w-10 text-base" />
+          <div className="min-w-0">
+            <div className="truncate font-semibold">{pageTitle(page)}</div>
+            <div className="text-xs text-muted">Not a lead yet. Build them a demo site.</div>
+          </div>
+        </div>
+      </div>
+      <div className="space-y-4 p-4">
+        <Field label="Build from">
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface-2 p-1 ring-1 ring-border">
+            {(Object.keys(KIND_LABEL) as SourceKind[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setKind(k)}
+                className={cx(
+                  "flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all",
+                  kind === k ? "bg-surface-3 text-fg shadow-panel ring-1 ring-border-strong" : "text-muted hover:text-fg",
+                )}
+              >
+                <PlatformIcon kind={k} className="h-3.5 w-3.5" />
+                {KIND_LABEL[k]}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="Niche">
+          <select className={cx(inputCls, "cursor-pointer")} value={niche} onChange={(e) => setNiche(e.target.value)}>
+            <option value="">Auto</option>
+            {me.niches.map((n) => (
+              <option key={n.name} value={n.name}>
+                {n.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field
+          label="Custom link"
+          hint={
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Link2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-mono text-2xs">
+                https://<span className={finalSlug ? "text-accent" : "text-muted"}>{finalSlug || autoSlug}</span>.{me.demoDomain}
+              </span>
+            </span>
+          }
+        >
+          <input
+            className={cx(inputCls, "font-mono")}
+            value={slug}
+            onChange={(e) => setSlug(sanitizeSlug(e.target.value))}
+            placeholder="Leave blank for auto"
+            spellCheck={false}
+            maxLength={32}
+          />
+        </Field>
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <Button variant="primary" size="lg" className="w-full" loading={busy} onClick={submit}>
+          {!busy && <Wand2 className="h-4 w-4" />}
+          {busy ? "Reading the page…" : "Recreate website"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* ---------- lead ---------- */
+
+const STEPS = ["Reading", "Building", "Drafting", "Ready"];
+const stepIndex = (s: LeadCard["stage"]) => (s === "building" ? 1 : s === "drafting" ? 2 : IN_PROGRESS.includes(s) ? 0 : 3);
+
+function Stepper({ lead }: { lead: LeadCard }) {
+  const at = stepIndex(lead.stage);
+  return (
+    <div className="animate-fade-in">
+      <div className="relative h-1 overflow-hidden rounded-full bg-surface-3">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-accent/70 transition-all duration-700" style={{ width: `${((at + 0.5) / STEPS.length) * 100}%` }} />
+        <div className="absolute inset-y-0 w-1/3 animate-indet bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+      </div>
+      <ol className="mt-4 grid grid-cols-4 gap-1">
+        {STEPS.map((s, i) => (
+          <li key={s} className="flex flex-col items-center gap-1.5 text-center">
+            <span
+              className={cx(
+                "flex h-7 w-7 items-center justify-center rounded-full ring-1 transition-all duration-300",
+                i < at && "bg-accent text-accent-fg ring-accent",
+                i === at && "bg-accent/10 text-accent ring-accent/50",
+                i > at && "bg-surface-2 text-subtle ring-border",
+              )}
+            >
+              {i < at ? <Check className="h-3.5 w-3.5" /> : i === at ? <Spinner className="h-3.5 w-3.5" /> : <span className="text-2xs">{i + 1}</span>}
+            </span>
+            <span className={cx("text-2xs", i <= at ? "text-fg" : "text-subtle")}>{s}</span>
+          </li>
+        ))}
+      </ol>
+      <p key={lead.stageLabel} className="mt-4 animate-fade-in text-center text-[13px] text-muted">
+        {lead.stageLabel || "Working…"}
+      </p>
+      <p className="mt-1 text-center text-2xs text-subtle">You can close the panel. Ledo will notify you when it's ready.</p>
+    </div>
+  );
+}
+
+function DemoPreview({ url, celebrate }: { url: string; celebrate: boolean }) {
+  const toast = useToast();
+  const host = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  return (
+    <div className={cx("overflow-hidden rounded-lg border border-border bg-surface-2", celebrate && "animate-glow")}>
+      <div className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5">
+        <span className="h-2 w-2 rounded-full bg-tone-red/60" />
+        <span className="h-2 w-2 rounded-full bg-tone-amber/60" />
+        <span className="h-2 w-2 rounded-full bg-tone-green/60" />
+        <span className="ml-1.5 min-w-0 flex-1 truncate rounded bg-surface-3 px-2 font-mono text-2xs text-muted">{host}</span>
+        <IconButton
+          aria-label="Copy demo link"
+          title="Copy link"
+          className="h-6 w-6"
+          onClick={() => copyText(url).then(() => toast("Demo link copied"), (e) => toast(e.message, "error"))}
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </IconButton>
+      </div>
+      <div className="flex items-center justify-between gap-3 bg-[radial-gradient(ellipse_at_bottom_right,rgb(52_211_153/.12),transparent_70%)] px-3 py-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[13px] font-medium">
+            {celebrate ? <PartyPopper className="h-4 w-4 animate-pop text-accent" /> : <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
+            {celebrate ? "Demo is live" : "Demo site"}
+          </div>
+          <div className="truncate text-2xs text-subtle">{host}</div>
+        </div>
+        <Button onClick={() => openTab(url)} className="shrink-0">
+          <ExternalLink className="h-4 w-4" /> Open demo
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLead: (l: LeadCard) => void; onRetry: () => Promise<void> }) {
+  const toast = useToast();
+  const building = IN_PROGRESS.includes(lead.stage);
+  const [celebrate, setCelebrate] = useState(false);
+  const [channel, setChannel] = useState<Channel>(defaultChannel(lead));
+  const [text, setText] = useState("");
+  const [subject, setSubject] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"draft" | "regen" | "sent" | "retry" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Poll while building; the service worker takes over (every 30 s) once the panel closes.
+  useEffect(() => {
+    if (!building) return;
+    const t = window.setInterval(async () => {
+      try {
+        const { lead: next } = await call<{ lead: LeadCard }>(`/api/ext/leads/${lead.kind}/${lead.id}`);
+        if (!IN_PROGRESS.includes(next.stage)) {
+          await removeBuild(next.kind, next.id);
+          setCelebrate(next.stage === "ready");
+        }
+        onLead(next);
+      } catch {
+        /* transient; next tick retries */
+      }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [building, lead.kind, lead.id, onLead]);
+
+  async function draft(regenerate: boolean) {
+    setBusy(regenerate ? "regen" : "draft");
+    setError(null);
+    try {
+      const r = await call<{ text: string; channel: Channel; subject?: string }>(`/api/ext/leads/${lead.kind}/${lead.id}/draft`, {
+        body: { channel, regenerate: regenerate || undefined },
+      });
+      setText(r.text);
+      setSubject(r.subject ?? null);
+      await copyText(r.text);
+      toast("Message copied — paste it in the chat");
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 409 ? "There's no demo yet, so there's nothing to send." : (e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  async function copyCurrent() {
+    if (!text.trim()) return draft(false);
+    try {
+      await copyText(text);
+      toast("Message copied — paste it in the chat");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  async function markSent() {
+    setBusy("sent");
+    setError(null);
+    try {
+      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/${lead.kind}/${lead.id}/sent`, { body: { text, channel } });
+      onLead(r.lead);
+      toast("Marked as sent. Follow-up scheduled.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  async function retry() {
+    setBusy("retry");
+    setError(null);
+    try {
+      await onRetry();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  const platform = leadPlatform(lead);
+  const sub = lead.kind === "website" ? lead.domain : lead.handle ? `@${lead.handle}` : undefined;
+  const followers = fmtFollowers(lead.followers);
+  const claimedByOther = lead.claimedBy && lead.claimedBy !== me.user;
+  const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected";
+  const contacted = ["contacted", "replied", "closed"].includes(lead.stage);
+
+  return (
+    <Card className={cx("overflow-hidden", celebrate && "ring-1 ring-accent/40")}>
+      <div className="flex items-start gap-3 border-b border-border p-4">
+        <Avatar name={lead.name} className="h-10 w-10 text-base" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="truncate font-semibold leading-5">{lead.name}</div>
+            <StagePill stage={lead.stage} spinning={building} />
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
+            <span className="inline-flex items-center gap-1">
+              <PlatformIcon kind={platform} className="h-3.5 w-3.5" />
+              {sub ?? KIND_LABEL[platform as SourceKind]}
+            </span>
+            {followers && (
+              <span className="inline-flex items-center gap-1">
+                <Users className="h-3.5 w-3.5" /> {followers}
+              </span>
+            )}
+            {lead.niche && <span className="rounded bg-surface-3 px-1.5 text-2xs text-muted">{lead.niche}</span>}
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-3 p-4">
+        {claimedByOther && (
+          <div className="flex gap-2 rounded-lg border border-tone-amber/30 bg-tone-amber/10 px-3 py-2 text-[13px] text-tone-amber">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              <b className="font-semibold">{lead.claimedBy}</b> is messaging this business right now. Pick another lead.
+            </span>
+          </div>
+        )}
+        {contacted && lead.contactedBy && (
+          <div className="flex items-center gap-2 rounded-lg bg-tone-teal/10 px-3 py-2 text-[13px] text-tone-teal">
+            <Send className="h-4 w-4 shrink-0" />
+            <span>
+              Contacted by {lead.contactedBy}
+              {lead.contactedAt && ` · ${new Date(lead.contactedAt).toLocaleDateString()}`}
+            </span>
+          </div>
+        )}
+        {lead.stage === "failed" && (
+          <div className="space-y-2">
+            <ErrorBox>{lead.error ?? "The build failed."}</ErrorBox>
+            <Button onClick={retry} loading={busy === "retry"}>
+              <RefreshCw className="h-4 w-4" /> Retry
+            </Button>
+          </div>
+        )}
+        {lead.stage === "rejected" && lead.error && <ErrorBox>{lead.error}</ErrorBox>}
+
+        {building ? <Stepper lead={lead} /> : lead.demoUrl && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
+
+        {canMessage && (
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Channel"
+                className={cx(inputCls, "h-9 flex-1 cursor-pointer py-0")}
+                value={channel}
+                onChange={(e) => {
+                  setChannel(e.target.value as Channel);
+                  setText("");
+                  setSubject(null);
+                }}
+              >
+                {CHANNELS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {lead.draftReady && !text && <span className="whitespace-nowrap text-2xs text-accent">● draft ready</span>}
+            </div>
+            <Button variant="primary" size="lg" className="w-full" loading={busy === "draft"} onClick={copyCurrent} disabled={!!busy}>
+              {busy !== "draft" && <Copy className="h-4 w-4" />} Copy message
+            </Button>
+            {error && <ErrorBox>{error}</ErrorBox>}
+            {text && (
+              <div className="animate-fade-in space-y-2">
+                {subject && (
+                  <div className="truncate rounded-lg bg-surface-2 px-3 py-1.5 text-xs text-muted ring-1 ring-border">
+                    <span className="text-subtle">Subject:</span> {subject}
+                  </div>
+                )}
+                <div className="relative">
+                  <textarea
+                    className={cx(inputCls, "min-h-[160px] resize-y pr-10 leading-5")}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    aria-label="Message"
+                  />
+                  <IconButton
+                    aria-label="New draft"
+                    title="New draft"
+                    className="absolute right-1.5 top-1.5 h-7 w-7"
+                    onClick={() => draft(true)}
+                    disabled={!!busy}
+                  >
+                    <RefreshCw className={cx("h-3.5 w-3.5", busy === "regen" && "animate-spin")} />
+                  </IconButton>
+                </div>
+                <Button className="w-full" onClick={markSent} loading={busy === "sent"} disabled={!!busy || !text.trim()}>
+                  {busy !== "sent" && <Send className="h-4 w-4" />} {contacted ? "Mark sent again" : "Mark sent"}
+                </Button>
+                <p className="text-center text-2xs text-subtle">Paste and press Send yourself, then mark it sent.</p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}

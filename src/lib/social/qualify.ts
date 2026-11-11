@@ -2,11 +2,11 @@ import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { socialLeads, socialSources, type SocialLead } from "@/db/schema";
-import { getSettings, type Settings } from "@/lib/settings";
+import { getSettings, nicheNames, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialAiVerdict } from "@/lib/types";
 import { aiAvailable, askJson } from "@/providers/ai";
 import { claimSocial, insertSeeds, recordSocialFailure, transitionSocial } from "./leads";
-import { painScore, painSignals, sortedPosts } from "./signals";
+import { isAdvertiser, painScore, painSignals, sortedPosts } from "./signals";
 
 /**
  * social-qualify. Keep: sells products, no real website, posted recently,
@@ -31,7 +31,7 @@ type Cfg = Settings["social"];
 export function ruleReject(lead: SocialLead, cfg: Cfg, pain: number | null, now = Date.now()): string | null {
   if (lead.isPrivate) return "private account";
   if (!lead.bio && lead.posts.length === 0) return "no public bio or posts";
-  if (lead.followers !== null && lead.followers < cfg.minFollowers) return `only ${lead.followers} followers`;
+  if (lead.followers !== null && lead.followers < cfg.minFollowers && !isAdvertiser(lead)) return `only ${lead.followers} followers`;
   if (lead.followers !== null && lead.followers > cfg.maxFollowers) return `${lead.followers} followers (too big)`;
   if (cfg.rejectIfWebsite && lead.linkType === "website") return "already has a website";
   if (lead.lastPostAt && now - lead.lastPostAt.getTime() > cfg.maxDaysSinceLastPost * 86_400_000) {
@@ -65,7 +65,7 @@ export async function runSocialQualifyJob(opts: JobOptions = {}): Promise<JobRes
         continue;
       }
 
-      const niche = lead.sourceId ? niches.get(lead.sourceId) : undefined;
+      const niche = (lead.sourceId ? niches.get(lead.sourceId) : undefined) ?? (nicheNames(settings.niches, "social").join(", ") || undefined);
       const verdict = useAi ? await aiVerdict(lead, niche, feedback, settings) : null;
       const aiReason = !verdict
         ? null
@@ -145,7 +145,7 @@ function brief(lead: SocialLead, niche: string | undefined): string {
     .join("\n");
 }
 
-async function aiVerdict(lead: SocialLead, niche: string | undefined, feedback: string, settings: Settings): Promise<SocialAiVerdict | null> {
+export async function aiVerdict(lead: SocialLead, niche: string | undefined, feedback: string, settings: Settings): Promise<SocialAiVerdict | null> {
   return askJson({
     task: "qualify_social",
     system: [

@@ -30,7 +30,7 @@ Some notes in `CONVERSATION.md` are out of date. This file is newer and wins.
 - **Login page instead of the browser's Basic-auth popup:**
   - `/login` page plus a `ledo_session` cookie.
     - Format: `<user>.<expiryMs>.<hmac>`, signed with HMAC-SHA256 keyed by that user's own password.
-    - Lasts 30 days. HttpOnly, SameSite=Lax, and Secure when APP_URL is https.
+    - Lasts 1 year. HttpOnly, SameSite=Lax, and Secure when APP_URL is https.
   - Changing a password, or removing an intern from TEAM_USERS, signs that person out.
   - A Basic `Authorization` header still works for scripts, but `WWW-Authenticate` is never sent, so the browser never pops up.
   - Not signed in: pages redirect to `/login?next=…`, and non-GET requests and `/api/*` get a 401.

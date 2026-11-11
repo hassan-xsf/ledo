@@ -1,0 +1,11 @@
+# Ledo extension
+
+1. `npm install && npm run build`, then chrome://extensions → Developer mode → **Load unpacked** → pick `extension/dist`.
+2. Click the Ledo toolbar icon to open the side panel. Sign in with the Ledo server URL and your team login.
+3. The header switch turns Ledo mode on/off (off = no page reading, no API calls).
+
+- **This page**: lead status, demo link, Copy message / Mark sent for the open business; or **Recreate website** if it isn't a lead yet.
+- **Queue**: demos ready that nobody has contacted. Click a row to open that business.
+- **Mine**: leads you recreated, with live build progress.
+
+Spec and API contract: `../EXTENSION.md`. Icons: `npm run icons`.

@@ -5,7 +5,7 @@ import type { JobOptions, JobResult, SocialPlatform } from "@/lib/types";
 import { apifyUnavailable } from "@/providers/apify";
 import { ProviderLimitError } from "@/providers/config";
 import { adLibraryAdvertisers, facebookHandle } from "@/providers/facebook";
-import { instagramCommenters, instagramHashtagOwners, instagramProfiles } from "@/providers/instagram";
+import { instagramHashtagOwners, instagramProfiles } from "@/providers/instagram";
 import { parseCount } from "@/providers/normalize";
 import { searchUnavailable, webSearch, type SearchResult } from "@/providers/search";
 import { insertSeeds, normalizeHandle, type Seed } from "./leads";
@@ -136,7 +136,8 @@ async function runAdLibrarySource(source: SocialSource): Promise<SourceRun> {
   if (!source.country) throw new Error("Ad Library sources need a country");
   const index = source.cursor.index % source.keywords.length;
   const keyword = source.keywords[index];
-  const pages = await adLibraryAdvertisers(keyword, source.country, source.maxPerRun * 3);
+  // Several ads per page are common, so fetch well over maxPerRun ads to get maxPerRun distinct pages.
+  const pages = await adLibraryAdvertisers(keyword, source.country, source.maxPerRun * 6);
   const inserted = await insertSeeds(
     pages.slice(0, source.maxPerRun).map((p) => ({
       platform: "facebook" as const,
@@ -146,10 +147,10 @@ async function runAdLibrarySource(source: SocialSource): Promise<SourceRun> {
       seedText: p.text,
     })),
   );
-  return { inserted, cursor: { index: index + 1, page: 0 }, note: `"${keyword}": ${pages.length} advertisers with a message button` };
+  return { inserted, cursor: { index: index + 1, page: 0 }, note: `"${keyword}": ${pages.length} advertisers` };
 }
 
-/** Supplier / big niche accounts: who they tag and who comments on their posts. */
+/** Supplier / big niche accounts: who they tag. (No commenter scraping: a separate paid Apify actor.) */
 async function runAccountsSource(source: SocialSource): Promise<SourceRun> {
   if (source.platform !== "instagram") throw new Error("Account sources support Instagram only");
   const index = source.cursor.index % source.accounts.length;
@@ -162,20 +163,11 @@ async function runAccountsSource(source: SocialSource): Promise<SourceRun> {
   for (const post of profile.posts) {
     for (const h of post.tagged) seeds.push({ platform: "instagram", handle: h, sourceId: source.id, foundVia: `tagged by @${account}` });
   }
-  let commenters = 0;
-  if (!(await apifyUnavailable())) {
-    const urls = profile.posts.map((p) => p.url).filter((u): u is string => !!u).slice(0, 3);
-    const found = await instagramCommenters(urls, Math.ceil((source.maxPerRun * 2) / Math.max(urls.length, 1)));
-    commenters = found.length;
-    for (const c of found) {
-      seeds.push({ platform: "instagram", handle: c.handle, sourceId: source.id, foundVia: `commented on @${account}`, seedText: c.text });
-    }
-  }
   const inserted = await insertSeeds(seeds.filter((s) => s.handle !== account).slice(0, source.maxPerRun));
   return {
     inserted,
     cursor: { index: index + 1, page: 0 },
-    note: `@${account}: ${seeds.length - commenters} tagged, ${commenters} commenters`,
+    note: `@${account}: ${seeds.length} tagged`,
   };
 }
 

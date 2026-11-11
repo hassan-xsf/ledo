@@ -14,6 +14,11 @@ export async function credential(name: string): Promise<string> {
   return keys[name]?.trim() || process.env[name]?.trim() || "";
 }
 
+/** Several keys in one setting ("key1, key2"), for providers we rotate through. */
+export async function credentialList(name: string): Promise<string[]> {
+  return (await credential(name)).split(/[\s,]+/).filter(Boolean);
+}
+
 /** Thrown when a provider's monthly budget or daily limit is used up. Jobs stop calling it. */
 export class ProviderLimitError extends Error {}
 
@@ -53,6 +58,16 @@ export async function usageSince(provider: string, since = startOfMonthUtc()): P
     .from(providerUsage)
     .where(and(eq(providerUsage.provider, provider), gte(providerUsage.createdAt, since)));
   return row ?? { calls: 0, units: 0, costUsd: 0 };
+}
+
+/**
+ * How much of a monthly limit may be used by now, so it lasts the whole month:
+ * limit × (elapsed + 1 day) / month length. Unused allowance rolls forward.
+ */
+export function pacedAllowance(limit: number, now = new Date()): number {
+  const start = startOfMonthUtc(now).getTime();
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  return Math.floor((limit * Math.min(now.getTime() - start + 86_400_000, end - start)) / (end - start));
 }
 
 export function startOfMonthUtc(now = new Date()): Date {

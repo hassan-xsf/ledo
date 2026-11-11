@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { AtSign, Ban, CalendarClock, FileText, Gauge, KeyRound, Mail, MessageSquareText, Plug, Send, Sparkles, UserRound } from "lucide-react";
+import { AtSign, Ban, Boxes, CalendarClock, FileText, Gauge, KeyRound, Mail, MessageSquareText, Plug, Puzzle, Send, Sparkles, UserRound } from "lucide-react";
 import { formatNumber, humanize } from "@/components/format";
 import { ProviderChoicesForm, ProviderKeysForm, SchedulesForm } from "@/components/settings/provider-settings";
-import { AiSettingsForm, LimitsForm, SenderForm, SuppressionManager, TestEmailForm } from "@/components/settings/settings-forms";
+import { AiSettingsForm, ExtensionForm, LimitsForm, NichesForm, SenderForm, SuppressionManager, TestEmailForm } from "@/components/settings/settings-forms";
 import { SocialRulesForm, SocialTemplatesForm, SourceForm, SourceRowActions } from "@/components/settings/social-settings";
 import { TemplateEditor } from "@/components/settings/template-editor";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -24,6 +24,7 @@ export const metadata: Metadata = { title: "Settings" };
 
 const SECTIONS = [
   ["sender", "Sender"],
+  ["niches", "Niches"],
   ["ai", "AI"],
   ["email-template", "Email template"],
   ["form-template", "Form template"],
@@ -97,6 +98,19 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <div className="flex flex-col gap-4">
         <Section id="sender" title="Sender profile" icon={<UserRound />} description="Who the pitch comes from. Used in templates and to fill contact forms.">
           <SenderForm sender={sender} />
+        </Section>
+
+        <Section
+          id="niches"
+          title="Niches"
+          icon={<Boxes />}
+          description="What the website builder has themes for right now. Add a niche once Kyne Studio supports it; campaigns outside this list are skipped."
+        >
+          <NichesForm niches={settings.niches} />
+        </Section>
+
+        <Section id="extension" title="Chrome extension" icon={<Puzzle />} description="The team's side panel for recreating sites and copying messages (EXTENSION.md). Interns sign in with their TEAM_USERS login.">
+          <ExtensionForm extension={settings.extension} />
         </Section>
 
         <Section

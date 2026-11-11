@@ -58,7 +58,7 @@ export const PROVIDERS: ProviderInfo[] = [
     usedFor: "Google search + Google Maps (website-lead campaigns, tried first)",
     cost: "2,500 free credits once, then paid",
     signup: "https://serper.dev",
-    keys: [{ name: "SERPER_API_KEY", label: "API key", secret: true }],
+    keys: [{ name: "SERPER_API_KEY", label: "API keys (comma separated, rotated)", secret: true }],
     usageIds: ["serper"],
   },
   {
@@ -85,7 +85,7 @@ export const PROVIDERS: ProviderInfo[] = [
     usedFor: "Instagram profiles, comments, hashtags; Facebook Pages; Ad Library",
     cost: "$5 free usage a month. Budget cap in settings below",
     signup: "https://console.apify.com/sign-up",
-    keys: [{ name: "APIFY_TOKEN", label: "API token", secret: true }],
+    keys: [{ name: "APIFY_TOKEN", label: "API tokens (comma separated, rotated)", secret: true }],
     usageIds: ["apify"],
   },
   {

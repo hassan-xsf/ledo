@@ -5,7 +5,7 @@
  */
 
 export const SESSION_COOKIE = "ledo_session";
-export const SESSION_DAYS = 30;
+export const SESSION_DAYS = 365;
 
 export type Role = "admin" | "intern";
 

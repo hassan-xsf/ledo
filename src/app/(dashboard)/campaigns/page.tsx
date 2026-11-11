@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Megaphone, Pencil } from "lucide-react";
 import { CampaignForm } from "@/components/campaigns/campaign-form";
-import { CampaignActiveToggle, DeleteCampaignButton, RunDiscoveryButton } from "@/components/campaigns/campaign-row-actions";
+import { CampaignActiveToggle, DeleteCampaignButton, GenerateCampaignsButton, RunDiscoveryButton } from "@/components/campaigns/campaign-row-actions";
 import { cn } from "@/components/cn";
 import { formatNumber } from "@/components/format";
 import { LEAD_STATUS_META, TONE_CLASSES } from "@/components/tones";
@@ -11,6 +11,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState, PageHeader, TableWrap } from "@/components/ui/misc";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { listCampaigns } from "@/lib/queries/campaigns";
+import { getSetting, nicheNames } from "@/lib/settings";
 import { LEAD_STATUSES, type LeadStatus } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +43,9 @@ function StatusBreakdown({ id, byStatus, total }: { id: number; byStatus: Partia
 export default async function CampaignsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
   const editId = Number.parseInt(String(sp.edit ?? ""), 10);
-  const campaigns = await listCampaigns();
+  const [campaigns, niches] = await Promise.all([listCampaigns(), getSetting("niches")]);
+  const websiteNiches = nicheNames(niches, "website");
+  const offered = (n: string) => websiteNiches.includes(n.toLowerCase());
   const editing = campaigns.find((c) => c.id === editId) ?? null;
   const activeCount = campaigns.filter((c) => c.active).length;
 
@@ -50,7 +53,8 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader
         title="Campaigns"
-        description="Searches the discovery job runs on its schedule. Each active campaign adds up to its per-run limit of new businesses."
+        description="Searches the discovery job runs on its schedule. When fewer than 10 are active, the AI adds new ones automatically; a campaign turns itself off once every result page is read."
+        actions={<GenerateCampaignsButton />}
         meta={
           campaigns.length ? (
             <span className="num rounded bg-surface-2 px-1.5 py-0.5 text-xs text-muted">
@@ -95,6 +99,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
                           {c.name}
                         </Link>
                         <span className="block truncate text-xs text-muted">
+                          {!offered(c.niche) ? <span className="mr-1.5 rounded bg-tone-amber/15 px-1 text-2xs text-tone-amber" title="Not in Settings → Niches; discovery skips it">not offered</span> : null}
                           {c.query ? <span className="font-mono">“{c.query}”</span> : `${c.niche} · ${c.location}`}
                         </span>
                       </td>
@@ -136,7 +141,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
             description={editing ? "Changes apply from the next discovery run." : "Discovery searches Google Places for this niche and location."}
           />
           <div className="max-w-2xl px-4 py-4">
-            <CampaignForm key={editing?.id ?? "new"} campaign={editing} />
+            <CampaignForm key={editing?.id ?? "new"} campaign={editing} niches={websiteNiches} />
           </div>
         </Card>
       </div>

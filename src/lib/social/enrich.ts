@@ -1,10 +1,11 @@
-import { getSettings } from "@/lib/settings";
+import type { SocialLead } from "@/db/schema";
+import { getSettings, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialProfile } from "@/lib/types";
 import { ProviderLimitError } from "@/providers/config";
 import { facebookPages } from "@/providers/facebook";
 import { instagramProfiles } from "@/providers/instagram";
 import { claimSocial, recordSocialFailure, releaseSocial, transitionSocial } from "./leads";
-import { classifyLinks, extractWhatsapp, lastPostAt, sortedPosts } from "./signals";
+import { classifyLinks, extractWhatsapp, isAdvertiser, lastPostAt, sortedPosts } from "./signals";
 
 /**
  * social-enrich: fetch the public profile of each found account (followers,
@@ -20,7 +21,7 @@ export async function runSocialEnrichJob(opts: JobOptions = {}): Promise<JobResu
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
   const todo = [];
   for (const lead of batch) {
-    if (lead.followers !== null && (lead.followers < cfg.minFollowers || lead.followers > cfg.maxFollowers)) {
+    if (lead.followers !== null && ((lead.followers < cfg.minFollowers && !isAdvertiser(lead)) || lead.followers > cfg.maxFollowers)) {
       result.processed++;
       await transitionSocial(lead, "rejected", {
         message: `Pre-filter: ${lead.followers} followers in search snippet (allowed ${cfg.minFollowers}-${cfg.maxFollowers})`,
@@ -57,33 +58,11 @@ export async function runSocialEnrichJob(opts: JobOptions = {}): Promise<JobResu
         await transitionSocial(lead, "rejected", { message: "Account not found or not public", patch: { rejectReason: "not found" } });
         continue;
       }
-      const whatsapp = extractWhatsapp(p.bio, p.externalUrls, cfg.defaultDialCode, p.businessPhone);
       await transitionSocial(lead, "enriched", {
         message: p.partial
           ? `Counts only (${p.followers ?? "?"} followers); bio taken from the search snippet. Use Apify for posts and comments`
           : `Profile fetched: ${p.followers ?? "?"} followers, ${p.posts.length} recent posts`,
-        patch: {
-          displayName: p.displayName ?? null,
-          bio: p.bio ?? (p.partial ? lead.seedText : null),
-          category: p.category ?? null,
-          followers: p.followers ?? lead.followers,
-          following: p.following ?? null,
-          postsCount: p.postsCount ?? null,
-          isBusiness: p.isBusiness ?? null,
-          isPrivate: p.isPrivate ?? null,
-          profilePicUrl: p.profilePicUrl ?? null,
-          externalUrls: p.externalUrls,
-          linkType: classifyLinks(p.externalUrls),
-          businessEmail: p.businessEmail?.toLowerCase() ?? null,
-          businessPhone: p.businessPhone ?? null,
-          whatsapp,
-          facebookPage: p.platform === "facebook" ? p.handle : (p.linkedPage ?? null),
-          runningAds: p.runningAds ?? null,
-          lastPostAt: lastPostAt(p.posts),
-          posts: sortedPosts(p.posts).slice(0, 12),
-          related: p.related.slice(0, 30),
-          enrichedAt: new Date(),
-        },
+        patch: profilePatch(p, lead, cfg),
       });
       result.succeeded++;
     } catch (err) {
@@ -92,4 +71,31 @@ export async function runSocialEnrichJob(opts: JobOptions = {}): Promise<JobResu
     }
   }
   return result;
+}
+
+/** Lead columns from a fetched profile (also used by the extension's Recreate). */
+export function profilePatch(p: SocialProfile, lead: Pick<SocialLead, "followers" | "seedText">, cfg: Settings["social"]) {
+  const whatsapp = extractWhatsapp(p.bio, p.externalUrls, cfg.defaultDialCode, p.businessPhone);
+  return {
+    displayName: p.displayName ?? null,
+    bio: p.bio ?? (p.partial ? lead.seedText : null),
+    category: p.category ?? null,
+    followers: p.followers ?? lead.followers,
+    following: p.following ?? null,
+    postsCount: p.postsCount ?? null,
+    isBusiness: p.isBusiness ?? null,
+    isPrivate: p.isPrivate ?? null,
+    profilePicUrl: p.profilePicUrl ?? null,
+    externalUrls: p.externalUrls,
+    linkType: classifyLinks(p.externalUrls),
+    businessEmail: p.businessEmail?.toLowerCase() ?? null,
+    businessPhone: p.businessPhone ?? null,
+    whatsapp,
+    facebookPage: p.platform === "facebook" ? p.handle : (p.linkedPage ?? null),
+    runningAds: p.runningAds ?? null,
+    lastPostAt: lastPostAt(p.posts),
+    posts: sortedPosts(p.posts).slice(0, 12),
+    related: p.related.slice(0, 30),
+    enrichedAt: new Date(),
+  };
 }

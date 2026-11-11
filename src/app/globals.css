@@ -3,26 +3,26 @@
 @tailwind utilities;
 
 /*
- * Ledo palette: blue-slate ink neutrals, one periwinkle accent, semantic tones.
+ * Ledo palette: true-black neutrals, one emerald accent, semantic tones.
  * Values are RGB channels so Tailwind can apply alpha (bg-accent/10).
  */
 :root {
   color-scheme: dark;
 
-  --bg: 10 12 17;
-  --surface: 16 19 26;
-  --surface-2: 22 26 35;
-  --surface-3: 30 35 47;
-  --border: 34 39 52;
-  --border-strong: 48 55 72;
+  --bg: 0 0 0;
+  --surface: 12 12 12;
+  --surface-2: 20 20 21;
+  --surface-3: 30 30 32;
+  --border: 36 36 39;
+  --border-strong: 54 54 58;
 
-  --fg: 228 231 238;
-  --muted: 142 150 170;
-  --subtle: 100 108 128;
+  --fg: 240 240 242;
+  --muted: 163 163 170;
+  --subtle: 115 115 124;
 
-  --accent: 132 138 255;
-  --accent-strong: 98 104 232;
-  --accent-fg: 255 255 255;
+  --accent: 52 211 153;
+  --accent-strong: 16 185 129;
+  --accent-fg: 3 20 14;
 
   --tone-neutral: 148 156 176;
   --tone-sky: 92 182 245;
@@ -41,7 +41,7 @@
     background: rgb(var(--bg));
   }
   body {
-    @apply min-h-screen bg-bg font-sans text-[13px] leading-5 text-fg antialiased;
+    @apply min-h-screen bg-bg font-sans text-[14px] leading-6 text-fg antialiased;
   }
   ::selection {
     background: rgb(var(--accent) / 0.35);

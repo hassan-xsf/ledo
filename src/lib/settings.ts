@@ -1,7 +1,9 @@
 import { inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { settings } from "@/db/schema";
-import { JOB_NAMES, type JobName } from "@/lib/types";
+import { JOB_NAMES, type BuilderTheme, type JobName, type Niche } from "@/lib/types";
+
+export { BUILDER_THEMES, type BuilderTheme, type Niche } from "@/lib/types";
 
 /**
  * Everything editable from the dashboard's Settings page. Stored one key per
@@ -58,9 +60,37 @@ Thanks,
     outreachBatch: 5,
     /** Prefer the contact form over email when both exist. */
     preferForm: true,
+    /** Let the scheduled outreach job submit contact forms / send emails on its own. Off = only a person's Send does. */
+    autoForm: false,
+    autoEmail: false,
     /** Only send outreach between these local hours (worker's timezone). */
     sendWindowStartHour: 9,
     sendWindowEndHour: 17,
+  },
+  /**
+   * Niches Ledo targets, each with the Kyne Studio theme family that builds it.
+   * Campaigns (manual and AI), discovery and social qualification stick to this
+   * list. Add a row once the builder supports a niche.
+   */
+  niches: {
+    list: [
+      ...["landscaping", "lawn care", "tree service", "hardscaping", "irrigation", "garden maintenance", "yard cleanup", "artificial turf"].map(
+        (name): Niche => ({ name, theme: "landscaping", website: true, social: true }),
+      ),
+    ],
+  },
+  /** Website-lead discovery. Volume first: deep pagination, AI keeps the campaign list full. */
+  discovery: {
+    /** Skip businesses on the first N Maps result pages: they already rank well, so they need us least. */
+    skipTopPages: 2,
+    /** Google Maps result pages per campaign per run (20 places each). */
+    pagesPerRun: 10,
+    /** Scheduled runs take the campaigns that waited longest. */
+    campaignsPerRun: 5,
+    /** Ask the AI for new campaigns when fewer than minActiveCampaigns are active. */
+    autoCampaigns: true,
+    minActiveCampaigns: 10,
+    ideasPerBatch: 10,
   },
   ai: {
     /** Have the AI write each lead's message; the templates above are the fallback. */
@@ -70,6 +100,8 @@ Thanks,
     tone: "friendly, confident and brief; plain English, no hype or buzzwords",
     extraInstructions: "",
   },
+  /** Chrome extension (EXTENSION.md). Off = every extension call is refused, for everyone. */
+  extension: { enabled: true },
   /** Disable individual jobs without stopping the worker. */
   jobsEnabled: Object.fromEntries(JOB_NAMES.map((j) => [j, true])) as Record<JobName, boolean>,
   /** Cron expression per job; empty = the registry default. The worker reloads these every minute. */
@@ -77,8 +109,8 @@ Thanks,
 
   /** Qualification and pacing for Instagram / Facebook leads. */
   social: {
-    minFollowers: 300,
-    maxFollowers: 250_000,
+    minFollowers: 2000,
+    maxFollowers: 2_000_000,
     /** Keep only accounts that posted within this many days (when the date is known). */
     maxDaysSinceLastPost: 7,
     postsToCheck: 10,
@@ -86,7 +118,8 @@ Thanks,
     painThreshold: 3,
     /** Reject when no comment text could be read (strict). Off = unknown pain passes. */
     requirePainData: false,
-    rejectIfWebsite: true,
+    /** Off: volume first, we build a new site even when they have one. */
+    rejectIfWebsite: false,
     useAi: true,
     minAiConfidence: 0.6,
     /** Add accounts that qualified leads tag, collab with or show as related. */
@@ -133,14 +166,13 @@ It's free to look at. If you like it, reply here or WhatsApp me on {{senderWhats
     facebookPages: "direct" as "apify" | "direct",
     /** Apify actor ids. Swap for cheaper community actors; output is normalised loosely. */
     apifyInstagramProfileActor: "apify/instagram-profile-scraper",
-    apifyInstagramCommentsActor: "apify/instagram-comment-scraper",
     apifyInstagramHashtagActor: "apify/instagram-hashtag-scraper",
     apifyFacebookPagesActor: "apify/facebook-pages-scraper",
     apifyAdLibraryActor: "curious_coder/facebook-ads-library-scraper",
     /** Jobs stop calling Apify once this month's spend reaches it. Free plan = $5/month. */
     apifyMonthlyBudgetUsd: 4.5,
-    /** Search calls per calendar month (paid search APIs only). */
-    searchMonthlyLimit: 900,
+    /** Serper / Brave calls per calendar month (web + Maps). Serper Maps is paced to last the whole month. 2 Serper keys = 5,000. */
+    searchMonthlyLimit: 5000,
     /** SerpAPI free plan = 250 searches/month (search + Maps). */
     serpapiMonthlyLimit: 240,
     /** Seconds between direct (logged-out) profile fetches. */
@@ -178,6 +210,18 @@ export async function saveSetting<K extends SettingKey>(key: K, value: Settings[
     .insert(settings)
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value } });
+}
+
+export function nicheNames(niches: Settings["niches"], kind: "website" | "social"): string[] {
+  return niches.list.filter((n) => n[kind]).map((n) => n.name);
+}
+
+/** Theme family for a lead's niche: exact match, then a partial one ("Landscaping & design"), then the first niche of that kind. */
+export function themeFor(niches: Settings["niches"], niche: string | null | undefined, kind: "website" | "social"): BuilderTheme | null {
+  const list = niches.list.filter((n) => n[kind]);
+  const v = (niche ?? "").trim().toLowerCase();
+  const hit = list.find((n) => n.name === v) ?? (v ? list.find((n) => v.includes(n.name) || n.name.includes(v)) : undefined) ?? list[0];
+  return hit?.theme ?? null;
 }
 
 /** Replace {{key}} placeholders; unknown keys become empty strings. */

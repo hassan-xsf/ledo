@@ -48,6 +48,20 @@ export const JOB_NAMES = [
 ] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
+/** Theme families Kyne Studio can build (LEDO_THEMES in the-templates). Add one when the builder gets it. */
+export const BUILDER_THEMES = ["landscaping", "clothing", "food", "home", "fitness", "beauty", "photography", "events"] as const;
+export type BuilderTheme = (typeof BUILDER_THEMES)[number];
+
+/** A niche Ledo targets (Settings → Niches). */
+export interface Niche {
+  name: string;
+  theme: BuilderTheme;
+  /** Used for website-lead campaigns. */
+  website: boolean;
+  /** Expected of social leads. */
+  social: boolean;
+}
+
 export const JOB_STATUSES = ["running", "success", "partial", "error"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 

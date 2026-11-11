@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { suppressions } from "@/db/schema";
 import { sendTestEmail } from "@/lib/outreach";
-import { saveSetting } from "@/lib/settings";
+import { saveSetting, BUILDER_THEMES } from "@/lib/settings";
 import { fail, ok, toFailure, zodMessage, type ActionResult } from "./result";
 
 const str = (max: number) => z.string().trim().max(max);
@@ -72,6 +72,8 @@ const limitsSchema = z
     buildBatch: z.coerce.number().int().min(1).max(500),
     outreachBatch: z.coerce.number().int().min(1).max(500),
     preferForm: z.boolean(),
+    autoForm: z.boolean(),
+    autoEmail: z.boolean(),
     sendWindowStartHour: hour,
     sendWindowEndHour: hour,
   })
@@ -87,6 +89,8 @@ export async function saveLimits(_prev: ActionResult | null, fd: FormData): Prom
     buildBatch: fd.get("buildBatch"),
     outreachBatch: fd.get("outreachBatch"),
     preferForm: fd.get("preferForm") === "on",
+    autoForm: fd.get("autoForm") === "on",
+    autoEmail: fd.get("autoEmail") === "on",
     sendWindowStartHour: fd.get("sendWindowStartHour"),
     sendWindowEndHour: fd.get("sendWindowEndHour"),
   });
@@ -120,6 +124,48 @@ export async function saveAiSettings(_prev: ActionResult | null, fd: FormData): 
     await saveSetting("ai", parsed.data);
     revalidatePath("/settings");
     return ok("AI settings saved");
+  } catch (err) {
+    return toFailure(err);
+  }
+}
+
+const nicheSchema = z
+  .array(
+    z.object({
+      name: z.string().trim().toLowerCase().min(1, "Niche name is required").max(120),
+      theme: z.enum(BUILDER_THEMES),
+      website: z.boolean(),
+      social: z.boolean(),
+    }),
+  )
+  .min(1, "Add at least one niche");
+
+export async function saveNiches(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text(fd, "list"));
+  } catch {
+    return fail("Invalid niche list");
+  }
+  const parsed = nicheSchema.safeParse(raw);
+  if (!parsed.success) return fail(zodMessage(parsed.error));
+  const list = parsed.data.filter((n, i, all) => all.findIndex((m) => m.name === n.name) === i);
+  try {
+    await saveSetting("niches", { list });
+    revalidatePath("/settings");
+    revalidatePath("/campaigns");
+    return ok(`Saved ${list.length} niches`);
+  } catch (err) {
+    return toFailure(err);
+  }
+}
+
+export async function saveExtension(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  try {
+    const enabled = fd.get("enabled") === "on";
+    await saveSetting("extension", { enabled });
+    revalidatePath("/settings");
+    return ok(enabled ? "Extension enabled" : "Extension turned off for everyone");
   } catch (err) {
     return toFailure(err);
   }

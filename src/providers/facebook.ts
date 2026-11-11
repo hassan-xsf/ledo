@@ -142,7 +142,7 @@ export function pageFromApify(item: unknown): SocialProfile | null {
   };
 }
 
-/** Pages running ads with a messaging button ("Send message", WhatsApp, Instagram DM). */
+/** Pages running active ads for the keyword, any button (Learn more, Get quote, Call, Send message...). One entry per page. */
 export async function adLibraryAdvertisers(keyword: string, country: string, limit: number): Promise<{ handle: string; text: string }[]> {
   const { apifyAdLibraryActor } = await getSetting("providers");
   const params = new URLSearchParams({
@@ -160,13 +160,12 @@ export async function adLibraryAdvertisers(keyword: string, country: string, lim
   );
   const out = new Map<string, string>();
   for (const ad of items) {
-    const cta = `${str(ad, ["snapshot.cta_type", "ctaType", "cta_type"]) ?? ""} ${str(ad, ["snapshot.cta_text", "ctaText"]) ?? ""}`;
-    if (!/MESSAGE|WHATSAPP|send message|message/i.test(cta)) continue;
+    const cta = str(ad, ["snapshot.cta_text", "ctaText", "snapshot.cta_type", "ctaType", "cta_type"]) ?? "no button";
     const pageUrl = str(ad, ["snapshot.page_profile_uri", "pageProfileUri", "page_profile_uri"]);
     const handle = (pageUrl ? facebookHandle(pageUrl) : null) ?? str(ad, ["page_id", "pageId", "snapshot.page_id"]);
     if (!handle || out.has(handle)) continue;
     const body = str(ad, ["snapshot.body.text", "snapshot.body.markup.__html", "adText"]) ?? "";
-    out.set(handle, `Ad (${cta.trim()}): ${body.slice(0, 300)}`);
+    out.set(handle, `Ad (${cta}): ${body.slice(0, 300)}`);
   }
   return [...out].map(([handle, text]) => ({ handle, text }));
 }

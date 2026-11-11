@@ -92,6 +92,7 @@ function systemPrompt(settings: Settings): string {
     `${sender.name} has already built a free redesign of the prospect's website using their own branding. The only goal is to get them to look at the demo and reply.`,
     `Tone: ${ai.tone}.`,
     "Rules:",
+    "- Always write in English, whatever language their website uses.",
     "- Write as the sender, first person. Open with a greeting by first name if one is given, otherwise \"Hi there\" or \"Hi <business> team\".",
     "- Mention one or two specific, true things from the brief (a service they offer, their town, their reviews). Never invent facts and never criticise their current site.",
     "- Include the demo URL exactly as given, on its own line.",

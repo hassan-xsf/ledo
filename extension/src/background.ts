@@ -1,0 +1,59 @@
+// Service worker: opens the side panel on toolbar click, keeps polling in-flight builds
+// (even with the panel closed) and notifies when a demo is ready.
+import { call, ApiError } from "./api";
+import { getStore, removeBuild } from "./storage";
+import { IN_PROGRESS, type LeadCard } from "./types";
+
+const ALARM = "ledo-builds";
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  sync();
+});
+chrome.runtime.onStartup.addListener(sync);
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.builds || changes.on || changes.auth || changes.disabled) sync();
+});
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === ALARM) poll();
+});
+
+/** Alarm runs only while there is something to poll and Ledo mode is on. */
+async function sync() {
+  const s = await getStore();
+  const active = s.auth && s.on !== false && !s.disabled && (s.builds?.length ?? 0) > 0;
+  const existing = await chrome.alarms.get(ALARM);
+  if (active && !existing) chrome.alarms.create(ALARM, { delayInMinutes: 0.5, periodInMinutes: 0.5 });
+  if (!active && existing) chrome.alarms.clear(ALARM);
+}
+
+async function poll() {
+  const s = await getStore();
+  if (!s.auth || s.on === false || s.disabled) return;
+  for (const b of s.builds ?? []) {
+    try {
+      const { lead } = await call<{ lead: LeadCard }>(`/api/ext/leads/${b.kind}/${b.id}`);
+      if (IN_PROGRESS.includes(lead.stage)) continue;
+      await removeBuild(b.kind, b.id);
+      notify(lead);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) await removeBuild(b.kind, b.id);
+      if (e instanceof ApiError && (e.status === 401 || e.code === "extension_disabled")) return;
+    }
+  }
+}
+
+function notify(lead: LeadCard) {
+  const ok = lead.stage !== "failed" && lead.stage !== "rejected";
+  chrome.notifications.create(ok && lead.demoUrl ? `demo:${lead.demoUrl}` : `lead:${lead.kind}:${lead.id}`, {
+    type: "basic",
+    iconUrl: "icons/128.png",
+    title: ok ? `Demo ready for ${lead.name}` : `Build failed for ${lead.name}`,
+    message: ok ? (lead.demoUrl ?? "Open Ledo to copy the message.") : (lead.error ?? "Open Ledo to retry."),
+  });
+}
+
+chrome.notifications.onClicked.addListener((id) => {
+  if (id.startsWith("demo:")) chrome.tabs.create({ url: id.slice(5) });
+  chrome.notifications.clear(id);
+});

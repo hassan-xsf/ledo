@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
+import { ApiError, call, login } from "../api";
+import { getStore, setStore } from "../storage";
+import type { Me, Store } from "../types";
+import { Button, ErrorBox, Field, IconButton, Skeleton, Switch, cx, inputCls } from "./ui";
+import { ThisPage } from "./ThisPage";
+import { QueueList } from "./QueueList";
+
+/** Live view of chrome.storage.local. */
+function useStore() {
+  const [store, setState] = useState<Store | null>(null);
+  useEffect(() => {
+    const load = () => getStore().then(setState);
+    load();
+    chrome.storage.onChanged.addListener(load);
+    return () => chrome.storage.onChanged.removeListener(load);
+  }, []);
+  return store;
+}
+
+export function App() {
+  const store = useStore();
+  if (!store) return null;
+  if (!store.auth) return <SignIn defaultUrl={store.serverUrl ?? "http://localhost:3000"} />;
+  const on = store.on !== false;
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Header user={store.auth.user} role={store.auth.role} on={on} />
+      {!on ? <OffState /> : store.disabled ? <DisabledState /> : <Main />}
+    </div>
+  );
+}
+
+/* ---------- sign in ---------- */
+
+function Wordmark({ big }: { big?: boolean }) {
+  return (
+    <div className="flex items-center gap-2">
+      <div className={cx("flex items-center justify-center rounded-md bg-accent font-black text-accent-fg", big ? "h-9 w-9 text-lg" : "h-6 w-6 text-[13px]")}>L</div>
+      <span className={cx("font-semibold tracking-tight", big ? "text-xl" : "text-[15px]")}>Ledo</span>
+    </div>
+  );
+}
+
+function SignIn({ defaultUrl }: { defaultUrl: string }) {
+  const [serverUrl, setServerUrl] = useState(defaultUrl);
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await login(serverUrl, user.trim(), password);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col justify-center bg-[radial-gradient(ellipse_at_top,rgb(52_211_153/.10),transparent_60%)] px-5 py-10">
+      <div className="mx-auto w-full max-w-[340px] animate-fade-in">
+        <Wordmark big />
+        <h1 className="mt-6 text-lg font-semibold">Sign in</h1>
+        <p className="mt-1 text-[13px] text-muted">Use your Ledo team login.</p>
+        <form onSubmit={submit} className="mt-6 space-y-4">
+          <Field label="Server">
+            <input className={inputCls} value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="http://localhost:3000" spellCheck={false} />
+          </Field>
+          <Field label="Username">
+            <input className={inputCls} value={user} onChange={(e) => setUser(e.target.value)} autoFocus autoComplete="username" required />
+          </Field>
+          <Field label="Password">
+            <input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+          </Field>
+          {error && <ErrorBox>{error}</ErrorBox>}
+          <Button type="submit" variant="primary" size="lg" loading={busy} className="w-full">
+            Sign in
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- header ---------- */
+
+function Header({ user, role, on }: { user: string; role: string; on: boolean }) {
+  const [menu, setMenu] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setMenu(false);
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [menu]);
+
+  return (
+    <header className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b border-border bg-bg/85 px-3 backdrop-blur">
+      <Wordmark />
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        <span className="hidden min-w-0 truncate text-xs text-muted min-[340px]:block">{user}</span>
+        <Switch on={on} onChange={(v) => setStore({ on: v })} label="Ledo mode" />
+        <div className="relative" ref={ref}>
+          <IconButton aria-label="Menu" onClick={() => setMenu((m) => !m)}>
+            <Ellipsis className="h-4 w-4" />
+          </IconButton>
+          {menu && (
+            <div className="absolute right-0 top-9 w-48 animate-fade-in rounded-lg bg-surface-2 p-1 shadow-pop">
+              <div className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted">
+                <UserRound className="h-3.5 w-3.5" />
+                <span className="truncate">{user}</span>
+                <span className="ml-auto rounded bg-surface-3 px-1.5 text-2xs capitalize">{role}</span>
+              </div>
+              <div className="my-1 h-px bg-border" />
+              <button
+                onClick={() => chrome.storage.local.remove(["auth", "builds", "disabled"])}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-fg hover:bg-surface-3"
+              >
+                <LogOut className="h-4 w-4 text-muted" /> Sign out
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+/* ---------- off / disabled ---------- */
+
+function CalmState({ icon, title, body, action }: { icon: ReactNode; title: string; body: string; action: ReactNode }) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center animate-fade-in">
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-2 ring-1 ring-border-strong">{icon}</div>
+      <h2 className="mt-4 text-[15px] font-semibold">{title}</h2>
+      <p className="mt-1 max-w-[260px] text-[13px] text-muted">{body}</p>
+      <div className="mt-5">{action}</div>
+    </div>
+  );
+}
+
+const OffState = () => (
+  <CalmState
+    icon={<Power className="h-5 w-5 text-muted" />}
+    title="Ledo is off"
+    body="It isn't reading pages or talking to the server. Turn it on when you're prospecting."
+    action={
+      <Button variant="primary" onClick={() => setStore({ on: true })}>
+        <Power className="h-4 w-4" /> Turn on
+      </Button>
+    }
+  />
+);
+
+function DisabledState() {
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    setBusy(true);
+    try {
+      const me = await call<Me>("/api/ext/me");
+      if (me.enabled) await setStore({ disabled: false });
+    } catch {
+      /* stays disabled */
+    }
+    setBusy(false);
+  }
+  return (
+    <CalmState
+      icon={<ShieldOff className="h-5 w-5 text-tone-amber" />}
+      title="Turned off by admin"
+      body="An admin switched the extension off for the team in Ledo Settings."
+      action={
+        <Button onClick={check} loading={busy}>
+          Check again
+        </Button>
+      }
+    />
+  );
+}
+
+/* ---------- signed-in main ---------- */
+
+type Tab = "page" | "queue" | "mine";
+const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
+  { id: "page", label: "This page", icon: <Sparkles className="h-3.5 w-3.5" /> },
+  { id: "queue", label: "Queue", icon: <Inbox className="h-3.5 w-3.5" /> },
+  { id: "mine", label: "Mine", icon: <UserRound className="h-3.5 w-3.5" /> },
+];
+
+function Main() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("page");
+
+  const loadMe = useCallback(async () => {
+    setError(null);
+    try {
+      const m = await call<Me>("/api/ext/me");
+      if (!m.enabled) return void (await setStore({ disabled: true }));
+      setMe(m);
+    } catch (e) {
+      if (!(e instanceof ApiError && (e.status === 401 || e.code === "extension_disabled"))) setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+  useEffect(() => void loadMe(), [loadMe]);
+
+  async function goTo(url: string) {
+    const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (t?.id != null) await chrome.tabs.update(t.id, { url });
+    else await chrome.tabs.create({ url });
+    setTab("page");
+  }
+
+  if (error)
+    return (
+      <CalmState icon={<Wifi className="h-5 w-5 text-tone-red" />} title="Can't load Ledo" body={error} action={<Button onClick={loadMe}>Try again</Button>} />
+    );
+
+  return (
+    <>
+      <nav className="sticky top-12 z-20 border-b border-border bg-bg/85 px-3 py-2 backdrop-blur">
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-1 ring-1 ring-border">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={cx(
+                "flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all",
+                tab === t.id ? "bg-surface-3 text-fg shadow-panel" : "text-muted hover:text-fg",
+              )}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </nav>
+      <main className="flex-1 p-3">
+        {!me ? (
+          <div className="space-y-3">
+            <Skeleton className="h-16" />
+            <Skeleton className="h-40" />
+          </div>
+        ) : (
+          <>
+            {/* Kept mounted so a half-edited draft survives a tab switch. */}
+            <div className={tab === "page" ? "" : "hidden"}>
+              <ThisPage me={me} />
+            </div>
+            {tab !== "page" && <QueueList key={tab} tab={tab === "queue" ? "ready" : "mine"} onOpen={(l) => goTo(l.url)} />}
+          </>
+        )}
+      </main>
+    </>
+  );
+}

@@ -1,18 +1,22 @@
 "use client";
 
+import { useState } from "react";
 import { Plus, Save, Send, X } from "lucide-react";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
-import { Checkbox, Field, Input, Textarea } from "@/components/ui/input";
+import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/input";
 import { RelativeTime } from "@/components/ui/relative-time";
 import {
   addSuppressions,
   removeSuppression,
   saveAiSettings,
+  saveExtension,
   saveLimits,
+  saveNiches,
   saveSenderSettings,
   sendTestEmailAction,
 } from "@/app/actions/settings";
 import type { Settings } from "@/lib/settings";
+import { BUILDER_THEMES, type BuilderTheme, type Niche } from "@/lib/types";
 
 export function SenderForm({ sender }: { sender: Settings["sender"] }) {
   const fields: { name: keyof Settings["sender"]; label: string; type?: string; hint?: string }[] = [
@@ -60,12 +64,105 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
       </div>
       <label className="flex items-center gap-2 text-[13px]">
         <Checkbox name="preferForm" defaultChecked={limits.preferForm} />
-        Prefer the contact form over email when both exist
+        Send the contact form before the email (both are always sent when both exist)
+      </label>
+      <label className="flex items-center gap-2 text-[13px]">
+        <Checkbox name="autoForm" defaultChecked={limits.autoForm} />
+        Auto-submit contact forms (the worker sends on its own; off = only a person's Send does)
+      </label>
+      <label className="flex items-center gap-2 text-[13px]">
+        <Checkbox name="autoEmail" defaultChecked={limits.autoEmail} />
+        Auto-send emails (the worker sends on its own; off = only a person's Send does)
       </label>
       <div>
         <SubmitButton pendingLabel="Saving…">
           <Save />
           Save limits
+        </SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function NichesForm({ niches }: { niches: Settings["niches"] }) {
+  const [rows, setRows] = useState<Niche[]>(niches.list);
+  const patch = (i: number, p: Partial<Niche>) => setRows((r) => r.map((row, j) => (j === i ? { ...row, ...p } : row)));
+  return (
+    <ActionForm action={saveNiches} className="flex flex-col gap-3">
+      <input type="hidden" name="list" value={JSON.stringify(rows)} />
+      <table className="table-base">
+        <thead>
+          <tr>
+            <th>Niche</th>
+            <th>Builder theme</th>
+            <th className="text-center">Website leads</th>
+            <th className="text-center">Social leads</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i}>
+              <td>
+                <Input aria-label="Niche" value={row.name} onChange={(e) => patch(i, { name: e.target.value })} placeholder="e.g. clothing" required />
+              </td>
+              <td>
+                <Select aria-label="Builder theme" value={row.theme} onChange={(e) => patch(i, { theme: e.target.value as BuilderTheme })}>
+                  {BUILDER_THEMES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </td>
+              <td className="text-center">
+                <Checkbox aria-label="Website leads" checked={row.website} onChange={(e) => patch(i, { website: e.target.checked })} />
+              </td>
+              <td className="text-center">
+                <Checkbox aria-label="Social leads" checked={row.social} onChange={(e) => patch(i, { social: e.target.checked })} />
+              </td>
+              <td className="text-right">
+                <button type="button" onClick={() => setRows((r) => r.filter((_, j) => j !== i))} className="text-subtle hover:text-tone-red" title="Remove">
+                  <X className="size-4" />
+                  <span className="sr-only">Remove</span>
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setRows((r) => [...r, { name: "", theme: "landscaping", website: true, social: true }])}
+          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg"
+        >
+          <Plus className="size-3.5" />
+          Add niche
+        </button>
+        <SubmitButton pendingLabel="Saving…">
+          <Save />
+          Save niches
+        </SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function ExtensionForm({ extension }: { extension: Settings["extension"] }) {
+  return (
+    <ActionForm action={saveExtension} className="flex flex-col gap-3">
+      <label className="flex items-start gap-2 text-[13px]">
+        <Checkbox name="enabled" defaultChecked={extension.enabled} className="mt-0.5" />
+        <span>
+          Extension enabled
+          <span className="block text-xs text-subtle">Off: every extension call is refused, for everyone, until you turn it back on.</span>
+        </span>
+      </label>
+      <div>
+        <SubmitButton pendingLabel="Saving…">
+          <Save />
+          Save
         </SubmitButton>
       </div>
     </ActionForm>

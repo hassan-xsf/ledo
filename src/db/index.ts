@@ -9,4 +9,6 @@ const client = globalForDb.pg ?? postgres(env.DATABASE_URL, { max: 10 });
 if (process.env.NODE_ENV !== "production") globalForDb.pg = client;
 
 export const db = drizzle(client, { schema });
+/** Raw client, for things that must stay on one connection (advisory locks). */
+export const pg = client;
 export { schema };

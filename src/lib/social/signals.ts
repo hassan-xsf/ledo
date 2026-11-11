@@ -108,6 +108,11 @@ export function painScore(p: PainSignals): number | null {
   return p.checked ? p.price + p.order + p.available : null;
 }
 
+/** Advertisers already pay for marketing, so they skip the follower minimum. */
+export function isAdvertiser(lead: { runningAds?: boolean | null; foundVia?: string | null }): boolean {
+  return !!lead.runningAds || !!lead.foundVia?.startsWith("ad library");
+}
+
 /** Newest first; pinned old posts don't hide recent activity. */
 export function sortedPosts(posts: SocialPost[]): SocialPost[] {
   return [...posts].sort((a, b) => (b.timestamp ?? "").localeCompare(a.timestamp ?? ""));

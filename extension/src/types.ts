@@ -1,0 +1,71 @@
+// Mirrors the API contract in ../EXTENSION.md.
+export type PageKind = "website" | "instagram" | "facebook" | "unsupported";
+export type SourceKind = Exclude<PageKind, "unsupported">;
+export type Channel = "instagram" | "messenger" | "whatsapp" | "email";
+
+export type Page = { kind: PageKind; handle?: string; domain?: string; name?: string };
+
+export type Stage =
+  | "queued" | "reading" | "building" | "drafting" | "ready"
+  | "contacted" | "replied" | "closed" | "failed" | "rejected";
+
+export type LeadCard = {
+  kind: "website" | "social";
+  id: number;
+  name: string;
+  platform?: "instagram" | "facebook";
+  handle?: string;
+  domain?: string;
+  url: string;
+  status: string;
+  stage: Stage;
+  stageLabel: string;
+  demoUrl: string | null;
+  draftReady: boolean;
+  channel: string | null;
+  followers: number | null;
+  niche: string | null;
+  error: string | null;
+  claimedBy: string | null;
+  contactedAt: string | null;
+  contactedBy: string | null;
+  createdAt: string;
+};
+
+export type Snapshot = {
+  title?: string;
+  description?: string;
+  siteName?: string;
+  ogImage?: string;
+  favicon?: string;
+  logo?: string;
+  images?: string[];
+  colors?: string[];
+  text?: string;
+  emails?: string[];
+  phones?: string[];
+  socials?: string[];
+  profile?: { name?: string; bio?: string; followers?: number; avatar?: string };
+};
+
+export type Me = {
+  user: string;
+  role: "admin" | "intern";
+  enabled: boolean;
+  niches: { name: string; theme: string }[];
+  demoDomain: string;
+};
+
+export type Auth = { serverUrl: string; token: string; user: string; role: "admin" | "intern" };
+export type Build = { kind: LeadCard["kind"]; id: number; name: string };
+
+/** Everything the extension keeps in chrome.storage.local. */
+export type Store = {
+  auth?: Auth;
+  serverUrl?: string; // remembered across sign-outs
+  on?: boolean; // Ledo mode switch; undefined = on
+  disabled?: boolean; // admin switched the extension off
+  builds?: Build[]; // in-flight recreates the service worker keeps polling
+};
+
+export const IN_PROGRESS: Stage[] = ["queued", "reading", "building", "drafting"];

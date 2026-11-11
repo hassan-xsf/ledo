@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { socialLeads, socialMessages, type SocialLead } from "@/db/schema";
@@ -11,6 +11,7 @@ import { getSettings } from "@/lib/settings";
 import { renderSocial } from "@/lib/social/draft";
 import { insertSeeds, normalizeHandle, transitionSocial } from "@/lib/social/leads";
 import { channelTarget } from "@/lib/social/links";
+import { claimSocial, heldBy, recordSocialSent } from "@/lib/social/sent";
 import { REPLY_CATEGORIES, SKIP_REASONS, type ReplyCategory, type SkipReason, type SocialChannel } from "@/lib/types";
 import { notify } from "@/providers/hnotis";
 import { fail, ok, toFailure, type ActionResult } from "./result";
@@ -27,32 +28,11 @@ async function loadLead(id: number): Promise<SocialLead | undefined> {
   return lead;
 }
 
-/** Null when `user` may work the lead, otherwise who holds it. */
-function heldBy(lead: SocialLead, user: string, claimMinutes: number): string | null {
-  if (!lead.claimedBy || lead.claimedBy === user || !lead.claimedAt) return null;
-  return Date.now() - lead.claimedAt.getTime() > claimMinutes * 60_000 ? null : lead.claimedBy;
-}
-
 /** Opening/editing a row claims it so two people never message the same seller. */
 export async function claimSocialLead(id: number): Promise<ActionResult> {
   try {
     const [{ name }, { social }] = await Promise.all([currentUser(), getSettings()]);
-    const [row] = await db
-      .update(socialLeads)
-      .set({ claimedBy: name, claimedAt: new Date() })
-      .where(
-        and(
-          eq(socialLeads.id, id),
-          inArray(socialLeads.status, ["ready", "contacted"]),
-          or(
-            isNull(socialLeads.claimedBy),
-            eq(socialLeads.claimedBy, name),
-            lte(socialLeads.claimedAt, sql`now() - make_interval(mins => ${social.claimMinutes})`),
-          ),
-        ),
-      )
-      .returning({ id: socialLeads.id });
-    if (row) return ok();
+    if (await claimSocial(id, name, social.claimMinutes)) return ok();
     const lead = await loadLead(id);
     return fail(lead?.claimedBy && lead.claimedBy !== name ? `${lead.claimedBy} is already messaging this seller` : "This lead is no longer in the queue");
   } catch (err) {
@@ -64,41 +44,13 @@ export async function markSocialSent(_prev: ActionResult | null, fd: FormData): 
   try {
     const [{ name }, settings] = await Promise.all([currentUser(), getSettings()]);
     const lead = await loadLead(idOf(fd));
-    if (!lead || (lead.status !== "ready" && lead.status !== "contacted")) return fail("This lead is no longer in the queue");
-    const holder = heldBy(lead, name, settings.social.claimMinutes);
-    if (holder) return fail(`${holder} is already messaging this seller`);
+    if (!lead) return fail("This lead is no longer in the queue");
     const body = String(fd.get("body") ?? "").replace(/\r\n/g, "\n").trim();
-    if (!body) return fail("The message is empty");
-
-    const kind = lead.status === "ready" ? "initial" : "follow_up";
-    const channel = (lead.channel ?? "instagram") as SocialChannel;
-    const draft = kind === "initial" ? (lead.draft ?? "") : renderSocial(lead, channel, "follow_up", settings).body;
-    const followUps = kind === "follow_up" ? lead.followUps + 1 : 0;
-    const followUpAt = followUps < settings.social.maxFollowUps ? new Date(Date.now() + settings.social.followUpDays * 86_400_000) : null;
-
-    await db.insert(socialMessages).values({
-      leadId: lead.id,
-      direction: "out",
-      kind,
-      channel,
-      target: channelTarget(channel, lead),
-      body,
-      draft,
-      edited: body !== draft.trim(),
-      generatedBy: kind === "initial" ? lead.draftBy : "template",
-      actor: name,
-    });
-    await transitionSocial(lead, "contacted", {
-      message: `${kind === "initial" ? "Message" : "Follow-up"} sent on ${channel} by ${name}${followUpAt ? `; follow-up due ${followUpAt.toISOString().slice(0, 10)}` : ""}`,
-      actor: name,
-      patch: {
-        ...(kind === "initial" ? { contactedAt: new Date(), contactedBy: name } : {}),
-        followUps,
-        followUpAt,
-        claimedBy: null,
-        claimedAt: null,
-      },
-    });
+    try {
+      await recordSocialSent(lead, name, body, settings);
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err));
+    }
     refresh();
     return ok(`Marked sent to @${lead.handle}`);
   } catch (err) {

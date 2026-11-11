@@ -1,6 +1,7 @@
 import type { DiscoveryPage, DiscoveryProvider, DiscoverySearch } from "@/lib/discovery/provider";
 import { getSetting } from "@/lib/settings";
-import { credential, ProviderLimitError, recordUsage } from "./config";
+import { credential, pacedAllowance, ProviderLimitError, recordUsage, usageSince } from "./config";
+import { serperPost } from "./serper";
 import { overLimit } from "./search";
 
 /**
@@ -11,8 +12,13 @@ import { overLimit } from "./search";
  */
 
 async function guard(id: "serper" | "serpapi") {
-  const limited = await overLimit(id, await getSetting("providers"));
+  const p = await getSetting("providers");
+  const limited = await overLimit(id, p);
   if (limited) throw new ProviderLimitError(limited);
+  // Spread Serper over the whole month instead of burning it in the first days.
+  if (id === "serper" && (await usageSince("serper")).calls >= pacedAllowance(p.searchMonthlyLimit)) {
+    throw new ProviderLimitError(`serper: paced to ${pacedAllowance(p.searchMonthlyLimit)} of ${p.searchMonthlyLimit} calls so far this month`);
+  }
 }
 
 interface SerperPlace {
@@ -34,13 +40,8 @@ export const serperMapsProvider: DiscoveryProvider = {
   async search({ query, cursor }: DiscoverySearch): Promise<DiscoveryPage> {
     await guard("serper");
     const page = Number(cursor) || 0;
-    const res = await fetch("https://google.serper.dev/places", {
-      method: "POST",
-      headers: { "X-API-KEY": await credential("SERPER_API_KEY"), "Content-Type": "application/json" },
-      body: JSON.stringify({ q: query, page: page + 1 }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as { message?: string; places?: SerperPlace[] };
+    const { res, json } = await serperPost("places", { q: query, page: page + 1 });
+    const body = json as { message?: string; places?: SerperPlace[] };
     await recordUsage("serper", "maps", { units: body.places?.length ?? 0, ok: res.ok, detail: `${query} p${page}` });
     if (!res.ok || (body.message && !body.places)) throw new Error(`Serper Maps ${res.status}: ${body.message ?? "error"}`);
     const places = body.places ?? [];

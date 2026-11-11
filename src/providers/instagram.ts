@@ -8,7 +8,7 @@ import { arr, at, bool, isoDate, num, obj, str, usernames } from "./normalize";
  * Instagram, public logged-out data only. Never uses an Instagram login.
  *
  *   graph   official Business Discovery API via your own IG business account (profiles only). Free.
- *   apify   settings.providers.apifyInstagram*Actor (profiles, comments, hashtags)
+ *   apify   settings.providers.apifyInstagram*Actor (profiles, hashtags)
  *   direct  instagram.com's public web_profile_info endpoint. Free, but rate
  *           limited per IP, so it is paced (directDelaySeconds) and capped
  *           (directDailyLimit). Works best from a home connection.
@@ -265,19 +265,6 @@ export function profileFromApify(item: unknown): SocialProfile | null {
     posts,
     related: usernames(arr(item, ["relatedProfiles"])),
   };
-}
-
-/** Commenter usernames on posts (supplier / big-account seeds). */
-export async function instagramCommenters(postUrls: string[], perPost: number): Promise<{ handle: string; text: string }[]> {
-  if (postUrls.length === 0) return [];
-  const { apifyInstagramCommentsActor } = await getSetting("providers");
-  const items = await runActor(apifyInstagramCommentsActor, { directUrls: postUrls, resultsLimit: perPost }, {
-    operation: "instagram-commenters",
-    maxItems: postUrls.length * perPost,
-  });
-  return items
-    .map((i) => ({ handle: str(i, ["ownerUsername", "owner.username"])?.toLowerCase() ?? "", text: str(i, ["text"]) ?? "" }))
-    .filter((c) => c.handle);
 }
 
 /** Post owners for hashtags (without #). */

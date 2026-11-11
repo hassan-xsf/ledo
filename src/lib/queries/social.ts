@@ -17,17 +17,24 @@ function visibleTo(user: string, claimMinutes: number): SQL {
   )!;
 }
 
-function tabWhere(tab: QueueTab): SQL {
-  if (tab === "send") return eq(socialLeads.status, "ready");
+/** "To send" hides a platform once `dailyCap` of its leads were first contacted today (40 Instagram + 40 Facebook). */
+function tabWhere(tab: QueueTab, dailyCap = Infinity): SQL {
+  if (tab === "send") {
+    if (!Number.isFinite(dailyCap)) return eq(socialLeads.status, "ready");
+    return and(
+      eq(socialLeads.status, "ready"),
+      sql`(select count(*) from social_leads s2 where s2.platform = ${socialLeads.platform} and s2.contacted_at >= ${startOfDayUtc().toISOString()}::timestamptz) < ${dailyCap}`,
+    )!;
+  }
   if (tab === "followups") return and(eq(socialLeads.status, "contacted"), lte(socialLeads.followUpAt, sql`now()`))!;
   if (tab === "waiting") return and(eq(socialLeads.status, "contacted"), or(isNull(socialLeads.followUpAt), gt(socialLeads.followUpAt, sql`now()`)))!;
   return eq(socialLeads.status, "replied");
 }
 
-export async function queueCounts(user: string, claimMinutes: number) {
+export async function queueCounts(user: string, claimMinutes: number, dailyCap: number) {
   const count = (where: SQL) => db.select({ n: sql<number>`count(*)::int`.mapWith(Number) }).from(socialLeads).where(where).then((r) => r[0]?.n ?? 0);
   const [send, followups, waiting, replied, claimedByOthers] = await Promise.all([
-    count(tabWhere("send")),
+    count(tabWhere("send", dailyCap)),
     count(tabWhere("followups")),
     count(tabWhere("waiting")),
     count(tabWhere("replied")),
@@ -36,8 +43,8 @@ export async function queueCounts(user: string, claimMinutes: number) {
   return { send, followups, waiting, replied, claimedByOthers };
 }
 
-export async function listQueue(tab: QueueTab, user: string, claimMinutes: number): Promise<SocialLead[]> {
-  const where = tab === "replied" || tab === "waiting" ? tabWhere(tab) : and(tabWhere(tab), visibleTo(user, claimMinutes));
+export async function listQueue(tab: QueueTab, user: string, claimMinutes: number, dailyCap: number): Promise<SocialLead[]> {
+  const where = tab === "replied" || tab === "waiting" ? tabWhere(tab) : and(tabWhere(tab, dailyCap), visibleTo(user, claimMinutes));
   const order =
     tab === "send"
       ? [sql`${socialLeads.painScore} desc nulls last`, asc(socialLeads.qualifiedAt)]
@@ -47,6 +54,18 @@ export async function listQueue(tab: QueueTab, user: string, claimMinutes: numbe
           ? [desc(socialLeads.contactedAt)]
           : [desc(socialLeads.repliedAt)];
   return db.select().from(socialLeads).where(where).orderBy(...order).limit(QUEUE_LIMIT);
+}
+
+/** Leads first contacted since 00:00 UTC, per platform (the daily cap counts these). */
+export async function contactedTodayByPlatform(): Promise<Record<"instagram" | "facebook", number>> {
+  const rows = await db
+    .select({ platform: socialLeads.platform, n: sql<number>`count(*)::int`.mapWith(Number) })
+    .from(socialLeads)
+    .where(gte(socialLeads.contactedAt, startOfDayUtc()))
+    .groupBy(socialLeads.platform);
+  const out = { instagram: 0, facebook: 0 };
+  for (const r of rows) out[r.platform] = r.n;
+  return out;
 }
 
 /** Messages sent since 00:00 UTC, overall and by `user`. */

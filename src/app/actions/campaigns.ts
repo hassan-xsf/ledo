@@ -5,6 +5,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
+import { suggestCampaigns } from "@/lib/discovery/ideas";
+import { getSetting, nicheNames } from "@/lib/settings";
 import { runJob } from "@/lib/pipeline/run-job";
 import { fail, ok, toFailure, zodMessage, type ActionResult } from "./result";
 
@@ -34,11 +36,40 @@ const idOf = (fd: FormData) => {
 };
 
 export async function saveCampaign(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  // Only niches the website builder has themes for (Settings → Niches).
+  const allowed = nicheNames(await getSetting("niches"), "website");
+  const unsupported = String(fd.get("niche") ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter((n) => n && !allowed.includes(n));
+  if (unsupported.length) return fail(`Not offered yet: ${unsupported.join(", ")}. Supported: ${allowed.join(", ")} (Settings → Niches)`);
+  // New campaigns: "niche1, niche2" × one location per line → one campaign per pair.
+  if (!fd.get("id")) {
+    const niches = String(fd.get("niche") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const locations = String(fd.get("location") ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+    if (niches.length * locations.length > 1) {
+      if (String(fd.get("query") ?? "").trim()) return fail("Search query override only works for a single campaign");
+      const max = Number(fd.get("maxLeadsPerRun") ?? 20);
+      if (!(Number.isInteger(max) && max >= 1 && max <= 500)) return fail("Max new leads per run must be 1-500");
+      try {
+        const existing = new Set((await db.select().from(campaigns)).map((c) => `${c.niche}|${c.location}`.toLowerCase()));
+        const rows = niches
+          .flatMap((niche) => locations.map((location) => ({ niche, location })))
+          .filter((r) => !existing.has(`${r.niche}|${r.location}`.toLowerCase()))
+          .map((r) => ({ ...r, name: `${r.niche} · ${r.location}`, maxLeadsPerRun: max, active: fd.get("active") === "on" }));
+        if (rows.length) await db.insert(campaigns).values(rows);
+        revalidate();
+        return ok(`Created ${rows.length} campaigns${rows.length < niches.length * locations.length ? " (skipped ones that already exist)" : ""}`);
+      } catch (err) {
+        return toFailure(err);
+      }
+    }
+  }
   const parsed = campaignSchema.safeParse({
     id: fd.get("id") || undefined,
-    name: fd.get("name") ?? "",
-    niche: fd.get("niche") ?? "",
-    location: fd.get("location") ?? "",
+    name: String(fd.get("name") ?? "").trim() || `${String(fd.get("niche") ?? "").trim()} · ${String(fd.get("location") ?? "").trim()}`,
+    niche: String(fd.get("niche") ?? "").trim().toLowerCase(),
+    location: String(fd.get("location") ?? "").trim(),
     query: fd.get("query") ?? "",
     maxLeadsPerRun: fd.get("maxLeadsPerRun") ?? 20,
     active: fd.get("active") === "on",
@@ -94,6 +125,16 @@ export async function deleteCampaign(_prev: ActionResult | null, fd: FormData): 
     await db.delete(campaigns).where(eq(campaigns.id, id));
     revalidate();
     return ok("Campaign deleted; its leads were kept");
+  } catch (err) {
+    return toFailure(err);
+  }
+}
+
+export async function generateCampaigns(): Promise<ActionResult> {
+  try {
+    const r = await suggestCampaigns((await getSetting("discovery")).ideasPerBatch);
+    revalidate();
+    return r.created ? ok(r.message) : fail(r.message);
   } catch (err) {
     return toFailure(err);
   }

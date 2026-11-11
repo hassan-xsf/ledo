@@ -1,5 +1,5 @@
-import { eq, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { eq } from "drizzle-orm";
+import { db, pg } from "@/db";
 import { jobRuns } from "@/db/schema";
 import { getSetting } from "@/lib/settings";
 import { JOB_NAMES, type JobName, type JobOptions, type JobStatus } from "@/lib/types";
@@ -34,9 +34,12 @@ export async function runJob(
     return { runId: null, status: "skipped", processed: 0, succeeded: 0, failed: 0, message: "Job disabled in settings" };
   }
 
+  // Session-level lock: take and release it on the same reserved connection, not the pool.
   const lockKey = 7_100 + JOB_NAMES.indexOf(name);
-  const [{ locked }] = await db.execute<{ locked: boolean }>(sql`select pg_try_advisory_lock(${lockKey}) as locked`);
+  const conn = await pg.reserve();
+  const [{ locked }] = await conn<{ locked: boolean }[]>`select pg_try_advisory_lock(${lockKey}) as locked`;
   if (!locked) {
+    conn.release();
     return { runId: null, status: "skipped", processed: 0, succeeded: 0, failed: 0, message: "Already running" };
   }
 
@@ -57,6 +60,7 @@ export async function runJob(
       .where(eq(jobRuns.id, run.id));
     return { runId: run.id, status: "error", processed: 0, succeeded: 0, failed: 0, message: error };
   } finally {
-    await db.execute(sql`select pg_advisory_unlock(${lockKey})`);
+    await conn`select pg_advisory_unlock(${lockKey})`.catch(() => {});
+    conn.release();
   }
 }

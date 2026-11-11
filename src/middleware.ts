@@ -9,7 +9,8 @@ import { checkLogin, SESSION_COOKIE, verifySession, type Role } from "@/lib/sess
  * signed-in name is passed on as the x-ledo-user header (used for claims and
  * "sent by"); any client-sent copy is dropped.
  * Machine and public routes are skipped: they authenticate themselves
- * (CRON_SECRET, webhook secret, signed unsubscribe token) or are public.
+ * (CRON_SECRET, webhook secret, signed unsubscribe token, extension bearer
+ * token) or are public.
  * Runs on the Edge runtime, so no Node imports here.
  */
 
@@ -21,6 +22,7 @@ const PUBLIC_PATHS = [
   "/api/unsubscribe",
   "/api/leads",
   "/api/stats",
+  "/api/ext",
   "/u",
   "/login",
 ];

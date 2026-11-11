@@ -75,5 +75,17 @@ assert.equal(
   "Assalamu alaikum!\nStore: zz-demo.kyne.dev. Hassan",
 );
 
+
+// Leads with their own site get a redesign pitch; a draft claiming they have none is rejected.
+{
+  const { checkSocialDraft, ownWebsite } = await import("./draft");
+  assert.equal(ownWebsite({ externalUrls: ["https://wa.me/971500000000", "https://www.verde-qatar.com/"] }), "https://www.verde-qatar.com/");
+  assert.equal(ownWebsite({ externalUrls: ["https://linktr.ee/x"] }), null);
+  const url = "x-demo.kyne.dev";
+  assert.equal(checkSocialDraft(`Noticed you don't have a website yet, so I built one: ${url}`, url, true), "says they have no website, but they do");
+  assert.equal(checkSocialDraft(`I made a fresh version of your website: ${url}`, url, true), null);
+  assert.equal(checkSocialDraft(`Noticed you don't have a website yet: ${url}`, url, false), null);
+}
+
 console.log("social signals: all checks passed");
 process.exit(0);

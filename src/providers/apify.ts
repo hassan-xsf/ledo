@@ -1,41 +1,53 @@
 import { getSetting } from "@/lib/settings";
-import { credential, ProviderLimitError, recordUsage, sleep, usageSince } from "./config";
+import { credentialList, ProviderLimitError, recordUsage, sleep, usageSince } from "./config";
 
 /**
  * Apify (https://apify.com): runs public, logged-out scrapers ("actors") with
  * proxies handled for us. Free plan = $5 of usage a month. Every run's cost is
  * logged, and runs stop once settings.providers.apifyMonthlyBudgetUsd is spent.
  *
- * Key: APIFY_TOKEN (Console → Settings → API & Integrations).
+ * Key: APIFY_TOKEN (Console → Settings → API & Integrations). Several tokens
+ * ("tok1, tok2") rotate: each run uses the account with the least spend, and
+ * the budget applies per account.
  */
 
 const API = "https://api.apify.com/v2";
 const TERMINAL = new Set(["SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTED"]);
 
-/** Why Apify can't be used right now, or null when it can. */
-export async function apifyUnavailable(): Promise<string | null> {
-  const token = await credential("APIFY_TOKEN");
-  if (!token) return "APIFY_TOKEN is not set";
-  const [{ apifyMonthlyBudgetUsd: budget }, spent] = await Promise.all([getSetting("providers"), accountSpend(token)]);
-  if (spent >= budget) return `Apify budget used: $${spent.toFixed(2)} of $${budget} this billing cycle`;
-  return null;
+/** The account to run on next (least spent, under budget), or why none can be used. */
+async function pickToken(): Promise<{ token: string } | { reason: string }> {
+  const tokens = await credentialList("APIFY_TOKEN");
+  if (!tokens.length) return { reason: "APIFY_TOKEN is not set" };
+  const { apifyMonthlyBudgetUsd: budget } = await getSetting("providers");
+  const spends = await Promise.all(tokens.map(async (token) => ({ token, usd: await accountSpend(token, tokens.length) })));
+  const open = spends.filter((s) => s.usd < budget).sort((a, b) => a.usd - b.usd);
+  if (!open.length) return { reason: `Apify budget used on all ${tokens.length} account(s): $${budget} each this billing cycle` };
+  return { token: open[0].token };
 }
 
-let spendCache: { at: number; usd: number } | null = null;
+/** Why Apify can't be used right now, or null when it can. */
+export async function apifyUnavailable(): Promise<string | null> {
+  const pick = await pickToken();
+  return "reason" in pick ? pick.reason : null;
+}
+
+const spendCache = new Map<string, { at: number; usd: number }>();
 
 /**
  * This billing cycle's spend as Apify reports it (free call, cached 2 min),
- * so runs made outside Ledo count too. Falls back to Ledo's own log.
+ * so runs made outside Ledo count too. Falls back to Ledo's own log, split
+ * evenly across accounts.
  */
-async function accountSpend(token: string): Promise<number> {
-  if (spendCache && Date.now() - spendCache.at < 120_000) return spendCache.usd;
+async function accountSpend(token: string, accounts: number): Promise<number> {
+  const hit = spendCache.get(token);
+  if (hit && Date.now() - hit.at < 120_000) return hit.usd;
   try {
     const { data } = await call<{ data: { current?: { monthlyUsageUsd?: number } } }>("/users/me/limits", token);
     const usd = data.current?.monthlyUsageUsd ?? 0;
-    spendCache = { at: Date.now(), usd };
+    spendCache.set(token, { at: Date.now(), usd });
     return usd;
   } catch {
-    return (await usageSince("apify")).costUsd;
+    return (await usageSince("apify")).costUsd / accounts;
   }
 }
 
@@ -67,9 +79,9 @@ export async function runActor<T = Record<string, unknown>>(
   input: Record<string, unknown>,
   opts: { operation: string; maxItems: number; timeoutSecs?: number },
 ): Promise<T[]> {
-  const unavailable = await apifyUnavailable();
-  if (unavailable) throw new ProviderLimitError(unavailable);
-  const token = await credential("APIFY_TOKEN");
+  const pick = await pickToken();
+  if ("reason" in pick) throw new ProviderLimitError(pick.reason);
+  const { token } = pick;
   const timeout = opts.timeoutSecs ?? 300;
   const actor = encodeURIComponent(actorId.trim().replace("/", "~"));
 
@@ -104,7 +116,7 @@ export async function runActor<T = Record<string, unknown>>(
     ok: run.status === "SUCCEEDED",
     detail: `${actorId} ${run.status}${run.statusMessage ? `: ${run.statusMessage}` : ""}`,
   });
-  spendCache = null; // re-read real spend before the next run
+  spendCache.delete(token); // re-read real spend before the next run
   if (run.status !== "SUCCEEDED" && items.length === 0) {
     throw new Error(`Apify ${actorId} ${run.status}${run.statusMessage ? `: ${run.statusMessage}` : ""}`);
   }

@@ -1,8 +1,8 @@
-import { and, count, eq, gte } from "drizzle-orm";
+import { and, countDistinct, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
 import { outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
-import { claimLeads, isSuppressed, logEvent, recordFailure, transitionLead } from "@/lib/pipeline/leads";
+import { claimLeads, isSuppressed, logEvent, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
 import { getSettings, type Settings } from "@/lib/settings";
 import type { ContactMethod, JobOptions, JobResult } from "@/lib/types";
 import { addressOf, sendEmail } from "./email";
@@ -37,14 +37,26 @@ export function inSendWindow(now: Date, limits: Pick<Settings["limits"], "sendWi
 }
 
 /**
- * Messages sent so far today (UTC). In live mode only real sends count; in
+ * Sends allowed by now so the daily cap spreads across the send window
+ * (40 over 9-17 = one every ~12 min) instead of going out in a burst.
+ * One slot ahead so the first run of the day can send.
+ */
+export function pacedCap(now: Date, limits: Pick<Settings["limits"], "sendWindowStartHour" | "sendWindowEndHour" | "dailyOutreachCap">): number {
+  const { sendWindowStartHour: start, sendWindowEndHour: end, dailyOutreachCap: cap } = limits;
+  const windowMin = (((end - start + 24) % 24) || 24) * 60;
+  const into = (((now.getHours() - start + 24) % 24) * 60 + now.getMinutes()) % (24 * 60);
+  return Math.min(cap, Math.ceil((cap * (into + 1)) / windowMin) + 1);
+}
+
+/**
+ * Businesses contacted so far today (UTC); form + email to one lead counts once. In live mode only real sends count; in
  * dry-run mode dry-run sends count too, so the cap behaves the same in testing.
  */
 export async function sentToday(): Promise<number> {
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
   const [row] = await db
-    .select({ n: count() })
+    .select({ n: countDistinct(outreachMessages.leadId) })
     .from(outreachMessages)
     .where(
       and(
@@ -57,8 +69,8 @@ export async function sentToday(): Promise<number> {
 }
 
 /**
- * Phase 3: contact leads whose demo is ready. Tries the contact form first
- * (when allowed), falls back to email in the same run, and logs every attempt
+ * Phase 3: contact leads whose demo is ready. Sends on every usable channel
+ * (contact form and email), and logs every attempt
  * in outreach_messages. A manual run for one lead (opts.leadId) ignores the
  * send window and the daily cap.
  */
@@ -67,11 +79,14 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   const { limits } = settings;
   const manual = opts.leadId !== undefined;
 
+  if (!manual && !limits.autoForm && !limits.autoEmail) return empty("Auto-send is off (Settings → Limits)");
   if (!manual && !inSendWindow(new Date(), limits)) {
     return empty(`Outside send window (${limits.sendWindowStartHour}:00-${limits.sendWindowEndHour}:00)`);
   }
-  const remaining = manual ? 1 : limits.dailyOutreachCap - (await sentToday());
-  if (remaining <= 0) return empty(`Daily cap of ${limits.dailyOutreachCap} reached`);
+  const sent = manual ? 0 : await sentToday();
+  if (!manual && sent >= limits.dailyOutreachCap) return empty(`Daily cap of ${limits.dailyOutreachCap} reached`);
+  const remaining = manual ? 1 : pacedCap(new Date(), limits) - sent;
+  if (remaining <= 0) return empty(`Pacing: ${sent} sent, next slot later today`);
 
   const batch = await claimLeads("demo_ready", Math.min(opts.limit ?? limits.outreachBatch, remaining), opts.leadId);
   if (batch.length === 0) return empty("No leads ready for outreach");
@@ -79,10 +94,12 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
   try {
     // One at a time: the browser is shared and sites shouldn't see bursts.
-    for (const lead of batch) {
+    for (const [i, lead] of batch.entries()) {
+      // Random 1-4 min gap between sends so they don't land at machine-regular times.
+      if (i > 0 && !manual && !env.OUTREACH_DRY_RUN) await new Promise((r) => setTimeout(r, 60_000 + Math.random() * 180_000));
       result.processed++;
       try {
-        const outcome = await contactLead(lead, settings);
+        const outcome = await contactLead(lead, settings, manual);
         if (outcome === "contacted") result.succeeded++;
         else if (outcome === "failed") result.failed++;
       } catch (err) {
@@ -107,7 +124,7 @@ interface Attempt {
   detail?: Record<string, unknown>;
 }
 
-async function contactLead(lead: Lead, settings: Settings): Promise<LeadOutcome> {
+async function contactLead(lead: Lead, settings: Settings, manual: boolean): Promise<LeadOutcome> {
   if (await isSuppressed([...lead.emails, lead.primaryEmail, lead.domain])) {
     await transitionLead(lead, "suppressed", { stage: "outreach", message: "On the suppression list; not contacted" });
     return "skipped";
@@ -123,21 +140,24 @@ async function contactLead(lead: Lead, settings: Settings): Promise<LeadOutcome>
     await transitionLead(lead, "failed", { stage: "outreach", message: why });
     return "failed";
   }
+  // A scheduled run only uses the channels switched on; the rest wait for a person.
+  const allowed = manual ? channels : channels.filter((c) => (c === "form" ? settings.limits.autoForm : settings.limits.autoEmail));
+  if (allowed.length === 0) {
+    // ponytail: parked a day so it doesn't block the batch; a person can still send it any time.
+    await releaseLead(lead.id, 24 * 60);
+    return "skipped";
+  }
 
   const copy = await draftOutreach(lead, settings);
   const errors: string[] = [];
+  const sent: { channel: ContactMethod; detail?: Record<string, unknown> }[] = [];
   let allPermanent = true;
-  for (const channel of channels) {
+  // Every usable channel: a lead with a form and an email gets both.
+  for (const channel of allowed) {
     const attempt = channel === "form" ? await tryForm(lead, settings, copy.form) : await tryEmail(lead, copy.email, settings);
     if (attempt.ok) {
-      const via = channels.length > 1 && channel !== channels[0] ? ` (after ${channels[0]} failed)` : "";
-      await transitionLead(lead, "contacted", {
-        stage: "outreach",
-        message: `Contacted by ${channel}${via}${env.OUTREACH_DRY_RUN ? " [dry run]" : ""}`,
-        patch: { contactMethod: channel, contactedAt: new Date() },
-        data: { channel, dryRun: env.OUTREACH_DRY_RUN, ...attempt.detail, previousErrors: errors.length ? errors : undefined },
-      });
-      return "contacted";
+      sent.push({ channel, detail: attempt.detail });
+      continue;
     }
     errors.push(`${channel}: ${attempt.error}`);
     allPermanent &&= attempt.permanent === true;
@@ -149,6 +169,15 @@ async function contactLead(lead: Lead, settings: Settings): Promise<LeadOutcome>
       attempt.detail,
     );
   }
+  if (sent.length) {
+    await transitionLead(lead, "contacted", {
+      stage: "outreach",
+      message: `Contacted by ${sent.map((s) => s.channel).join(" + ")}${errors.length ? ` (${errors.join("; ")})` : ""}${env.OUTREACH_DRY_RUN ? " [dry run]" : ""}`,
+      patch: { contactMethod: sent[0].channel, contactedAt: new Date() },
+      data: { channels: sent.map((s) => s.channel), dryRun: env.OUTREACH_DRY_RUN, ...Object.assign({}, ...sent.map((s) => s.detail)), errors: errors.length ? errors : undefined },
+    });
+    return "contacted";
+  }
 
   const message = errors.join("; ");
   if (allPermanent) {
@@ -159,7 +188,7 @@ async function contactLead(lead: Lead, settings: Settings): Promise<LeadOutcome>
   return "failed";
 }
 
-/** Channels to try, in order. Form is skipped when it has a captcha. */
+/** Channels to send on, in order (all of them are used). Form is skipped when it has a captcha. */
 export function chooseChannels(
   lead: Pick<Lead, "contactForm" | "primaryEmail" | "emails">,
   settings: Pick<Settings, "limits">,

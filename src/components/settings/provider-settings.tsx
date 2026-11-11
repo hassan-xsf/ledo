@@ -46,7 +46,7 @@ export function ProviderChoicesForm({ providers }: { providers: Settings["provid
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {num("apifyMonthlyBudgetUsd", "Apify budget ($/month)", "Jobs stop calling Apify at this spend", 0.5)}
+        {num("apifyMonthlyBudgetUsd", "Apify budget per account ($/month)", "Each token stops at this spend; the next one takes over", 0.5)}
         {num("searchMonthlyLimit", "Serper / Brave calls / month", "Search and Maps calls")}
         {num("serpapiMonthlyLimit", "SerpAPI calls / month", "Free plan is 250")}
         {num("directDelaySeconds", "Direct fetch delay (s)", "Between logged-out profile fetches")}
@@ -57,7 +57,6 @@ export function ProviderChoicesForm({ providers }: { providers: Settings["provid
         <summary className="text-xs text-muted hover:text-fg">Apify actors (swap for cheaper community actors)</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {text("apifyInstagramProfileActor", "Instagram profiles", "apify/instagram-profile-scraper ≈ $2.30 / 1k")}
-          {text("apifyInstagramCommentsActor", "Instagram comments")}
           {text("apifyInstagramHashtagActor", "Instagram hashtags")}
           {text("apifyFacebookPagesActor", "Facebook Pages")}
           {text("apifyAdLibraryActor", "Ad Library")}

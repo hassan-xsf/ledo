@@ -25,7 +25,8 @@ export type AiTask =
   | "pick_contact_pages"
   | "write_outreach"
   | "qualify_social"
-  | "write_social";
+  | "write_social"
+  | "suggest_campaigns";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";

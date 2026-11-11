@@ -1,3 +1,4 @@
+import { serperPost } from "./serper";
 import * as cheerio from "cheerio";
 import { getSetting, type Settings } from "@/lib/settings";
 import { BROWSER_UA, credential, ProviderLimitError, recordUsage, usageSince } from "./config";
@@ -9,7 +10,7 @@ import { BROWSER_UA, credential, ProviderLimitError, recordUsage, usageSince } f
  *
  *   duckduckgo  free, no key. Scrapes html.duckduckgo.com; rate limited if pushed.
  *   searxng     free, self-hosted (SEARXNG_URL, JSON format enabled). Unlimited.
- *   serper      Google results. 2,500 free queries once (SERPER_API_KEY).
+ *   serper      Google results. 2,500 free queries once per account (SERPER_API_KEY, comma-separate several keys to rotate).
  *   serpapi     Google results. 250 free searches a month, no card (SERPAPI_KEY).
  *   brave       $5 free credit a month ≈ 1,000 queries, card required (BRAVE_API_KEY).
  */
@@ -107,11 +108,9 @@ async function getJson(url: string, init: RequestInit): Promise<unknown> {
 }
 
 async function serper(q: string, page: number, gl?: string): Promise<SearchResult[]> {
-  const data = (await getJson("https://google.serper.dev/search", {
-    method: "POST",
-    headers: { "X-API-KEY": await credential("SERPER_API_KEY"), "Content-Type": "application/json" },
-    body: JSON.stringify({ q, page: page + 1, num: 10, ...(gl ? { gl } : {}) }),
-  })) as { organic?: { link: string; title?: string; snippet?: string }[] };
+  const { res, json } = await serperPost("search", { q, page: page + 1, num: 10, ...(gl ? { gl } : {}) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${String(json.message ?? "error").slice(0, 200)}`);
+  const data = json as { organic?: { link: string; title?: string; snippet?: string }[] };
   return (data.organic ?? []).map((r) => ({ url: r.link, title: r.title ?? "", snippet: r.snippet ?? "" }));
 }
 

@@ -1,9 +1,11 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, leads, type Campaign, type NewLead } from "@/db/schema";
 import { isSuppressed, logEvent } from "@/lib/pipeline/leads";
 import type { JobOptions, JobResult, PipelineStage } from "@/lib/types";
+import { getSetting, nicheNames } from "@/lib/settings";
 import { cleanWebsiteUrl } from "./filters";
+import { suggestCampaigns } from "./ideas";
 import { googlePlacesProvider } from "@/providers/google-places";
 import { serpapiMapsProvider, serperMapsProvider } from "@/providers/google-maps";
 import type { DiscoveryProvider } from "./provider";
@@ -12,8 +14,6 @@ export { BLOCKED_HOSTS, cleanWebsiteUrl, isBlockedHost } from "./filters";
 export { googlePlacesProvider } from "@/providers/google-places";
 export type { DiscoveredPlace, DiscoveryPage, DiscoveryProvider, DiscoverySearch } from "./provider";
 
-/** Result pages fetched per campaign per run, to cap API spend. */
-const MAX_PAGES_PER_RUN = 3;
 
 interface CampaignStats {
   seen: number;
@@ -46,14 +46,19 @@ async function discoverForCampaign(
   campaign: Campaign,
   provider: DiscoveryProvider,
   limit: number,
+  maxPages: number,
+  skipTopPages: number,
 ): Promise<CampaignStats> {
   const stats: CampaignStats = { seen: 0, inserted: 0, noWebsite: 0, duplicate: 0, suppressed: 0 };
   const query = campaign.query?.trim() || `${campaign.niche} in ${campaign.location}`;
   // Cursors are provider-specific ("serper_maps|2"); another provider's cursor restarts at page 0 (dedup skips known places).
   const [cursorOwner, ...rest] = (campaign.cursor ?? "").split("|");
-  let cursor: string | null = cursorOwner === provider.name ? rest.join("|") || null : null;
+  // Fresh campaigns start past the top-ranked pages (Places uses opaque tokens, so it starts at page 1).
+  const pageCursor = provider.name !== "google_places" && skipTopPages > 0 ? String(skipTopPages) : null;
+  let cursor: string | null = cursorOwner === provider.name ? rest.join("|") || null : pageCursor;
+  let exhausted = false;
 
-  for (let page = 0; page < MAX_PAGES_PER_RUN && stats.inserted < limit; page++) {
+  for (let page = 0; page < maxPages && stats.inserted < limit; page++) {
     const result = await provider.search({ query, cursor, pageSize: 20 });
     let consumed = true;
     for (const place of result.places) {
@@ -91,13 +96,18 @@ async function discoverForCampaign(
     }
     if (!consumed) break;
     cursor = result.nextCursor;
-    if (!cursor) break;
+    if (!cursor) {
+      exhausted = true;
+      break;
+    }
   }
 
   await db
     .update(campaigns)
     .set({
       cursor: cursor ? `${provider.name}|${cursor}` : null,
+      // Every result page read: re-running would only find duplicates, so retire it.
+      ...(exhausted ? { active: false } : {}),
       lastRunAt: new Date(),
       totalFound: sql`${campaigns.totalFound} + ${stats.inserted}`,
     })
@@ -116,25 +126,33 @@ export async function runDiscoveryJob(opts: JobOptions = {}): Promise<JobResult>
     return { processed: 0, succeeded: 0, failed: 0, message: "Discovery skipped: set SERPER_API_KEY, SERPAPI_KEY or GOOGLE_PLACES_API_KEY" };
   }
 
+  const [cfg, niches] = await Promise.all([getSetting("discovery"), getSetting("niches")]);
+  // Only niches the builder has themes for (Settings → Niches).
+  const supported = sql`lower(${campaigns.niche}) in (${sql.join(nicheNames(niches, "website").map((n) => sql`${n}`), sql`, `)})`;
+  const notes: string[] = [];
+  if (!opts.campaignId && cfg.autoCampaigns) {
+    const [{ n }] = await db.select({ n: sql<number>`count(*)::int`.mapWith(Number) }).from(campaigns).where(and(eq(campaigns.active, true), supported));
+    if (n < cfg.minActiveCampaigns) notes.push((await suggestCampaigns(cfg.ideasPerBatch)).message);
+  }
+
   const list = await db
     .select()
     .from(campaigns)
-    .where(opts.campaignId ? eq(campaigns.id, opts.campaignId) : eq(campaigns.active, true))
+    .where(and(opts.campaignId ? eq(campaigns.id, opts.campaignId) : eq(campaigns.active, true), supported))
     .orderBy(campaigns.id);
-  if (list.length === 0) return { processed: 0, succeeded: 0, failed: 0, message: "No active campaigns" };
+  if (list.length === 0) return { processed: 0, succeeded: 0, failed: 0, message: "No active campaigns in a supported niche (Settings → Niches)" };
 
   let remaining = opts.limit ?? Infinity;
   let processed = 0;
   let succeeded = 0;
   let failed = 0;
-  const notes: string[] = [];
 
   for (const campaign of list) {
     if (remaining <= 0) break;
     const errors: string[] = [];
     for (const provider of providers) {
       try {
-        const stats = await discoverForCampaign(campaign, provider, Math.min(campaign.maxLeadsPerRun, remaining));
+        const stats = await discoverForCampaign(campaign, provider, Math.min(campaign.maxLeadsPerRun, remaining), cfg.pagesPerRun, cfg.skipTopPages);
         processed += stats.seen;
         succeeded += stats.inserted;
         remaining -= stats.inserted;

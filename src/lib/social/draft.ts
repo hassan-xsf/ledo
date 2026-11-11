@@ -4,7 +4,7 @@ import type { JobOptions, JobResult, SocialChannel } from "@/lib/types";
 import { aiAvailable, askText } from "@/providers/ai";
 import { claimSocial, recordSocialFailure, transitionSocial } from "./leads";
 import { channelTarget } from "./links";
-import { chooseChannel, sortedPosts } from "./signals";
+import { chooseChannel, linkTypeOf, sortedPosts } from "./signals";
 
 /** social-draft: pick the channel and write the message the intern will send. */
 
@@ -48,24 +48,35 @@ export function plainText(text: string): string {
     .trim();
 }
 
+/** Their own website from the bio links, if they have one (we still pitch them: a redesign). */
+export function ownWebsite(lead: Pick<SocialLead, "externalUrls">): string | null {
+  return lead.externalUrls.find((u) => linkTypeOf(u) === "website") ?? null;
+}
+
+const NO_SITE_CLAIM = /\b(?:don'?t|do not|doesn'?t|does not)\s+(?:yet\s+)?have\s+(?:a|any)\s+website|\bno\s+website\b|\bwithout\s+a\s+website\b|\bwebsite\s+yet\b/i;
+
 /** What's wrong with an AI draft, or null if it can be used. */
-export function checkSocialDraft(text: string, demoUrl: string): string | null {
+export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = false): string | null {
   if (!demoUrl || !text.includes(demoUrl)) return "demo link missing";
+  if (hasWebsite && NO_SITE_CLAIM.test(text)) return "says they have no website, but they do";
   if (text.length > MAX_CHARS) return `too long (${text.length} chars)`;
   if (/\{\{|\[(?:your|name|handle|business)[^\]]*\]/i.test(text)) return "placeholder left in";
   return null;
 }
 
-async function aiDraft(lead: SocialLead, channel: SocialChannel, template: string, settings: Settings): Promise<string | null> {
+export async function aiDraft(lead: SocialLead, channel: SocialChannel, template: string, settings: Settings): Promise<string | null> {
   const vars = socialVars(lead, settings);
   const posts = sortedPosts(lead.posts).slice(0, 5);
+  const site = ownWebsite(lead);
   const text = await askText({
     task: "write_social",
     system: [
-      `You write one short first message from ${settings.sender.name} (${settings.sender.company}) to a small seller on ${channel === "whatsapp" ? "WhatsApp" : channel === "messenger" ? "Facebook Messenger" : "Instagram DM"}.`,
-      `${settings.sender.name} already built them a free online store from their own posts. The goal is a reply.`,
-      `Tone: ${settings.ai.tone}. Match the seller's language if it is clearly not English (Roman Urdu is fine).`,
-      "Mention one true, specific thing (a product, buyers asking prices in comments). Never invent facts.",
+      `You write one short first message from ${settings.sender.name} (${settings.sender.company}) to a small business on ${channel === "whatsapp" ? "WhatsApp" : channel === "messenger" ? "Facebook Messenger" : "Instagram DM"}.`,
+      site
+        ? `They already have a website (${site}). ${settings.sender.name} built them a free, fresh redesign of it from their own posts and photos. Pitch it as a modern upgrade of their site. Never say or hint that they have no website, and never criticise their current one. The goal is a reply.`
+        : `${settings.sender.name} already built them a free website from their own posts and photos (an online store if they sell products). The goal is a reply.`,
+      `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts or bio use. Keep the sign-off exactly as given, never translated.`,
+      "Mention one true, specific thing (a service or project from their posts, a product, people asking for quotes or prices in comments). Never invent facts.",
       `Include this link exactly once: ${vars.demoUrl}`,
       `Under 70 words. Plain text, no hashtags, no emoji spam, no placeholders. Sign off as "${settings.sender.name}, ${settings.sender.company}".`,
       settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
@@ -76,6 +87,7 @@ async function aiDraft(lead: SocialLead, channel: SocialChannel, template: strin
     user: [
       `Seller: @${lead.handle}${lead.displayName ? ` (${lead.displayName})` : ""}`,
       lead.bio ? `Bio: ${lead.bio}` : "",
+      `Their website: ${site ?? "none"}`,
       lead.ai?.products.length ? `Products: ${lead.ai.products.map((p) => `${p.name}${p.price ? ` ${p.price}` : ""}`).join("; ")}` : "",
       lead.pain?.examples.length ? `Buyer comments: ${lead.pain.examples.join(" | ")}` : "",
       ...posts.map((p) => `Post: ${(p.caption ?? "").slice(0, 150)}`),
@@ -87,7 +99,7 @@ async function aiDraft(lead: SocialLead, channel: SocialChannel, template: strin
     temperature: 0.6,
   });
   const clean = text ? plainText(text) : null;
-  return clean && !checkSocialDraft(clean, vars.demoUrl) ? clean : null;
+  return clean && !checkSocialDraft(clean, vars.demoUrl, !!site) ? clean : null;
 }
 
 export async function runSocialDraftJob(opts: JobOptions = {}): Promise<JobResult> {

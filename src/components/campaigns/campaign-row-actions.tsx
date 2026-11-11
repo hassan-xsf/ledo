@@ -1,9 +1,9 @@
 "use client";
 
-import { Radar, Trash } from "lucide-react";
+import { Radar, Sparkles, Trash } from "lucide-react";
 import { ActionForm, SubmitButton } from "@/components/ui/action-form";
 import { Switch } from "@/components/jobs/job-controls";
-import { deleteCampaign, runCampaignDiscovery, toggleCampaign } from "@/app/actions/campaigns";
+import { deleteCampaign, generateCampaigns, runCampaignDiscovery, toggleCampaign } from "@/app/actions/campaigns";
 
 export function CampaignActiveToggle({ id, active }: { id: number; active: boolean }) {
   return (
@@ -34,6 +34,17 @@ export function DeleteCampaignButton({ id, name }: { id: number; name: string })
       <SubmitButton variant="ghost" size="xs" title="Delete campaign" className="hover:text-tone-red">
         <Trash />
         <span className="sr-only">Delete</span>
+      </SubmitButton>
+    </ActionForm>
+  );
+}
+
+export function GenerateCampaignsButton() {
+  return (
+    <ActionForm action={generateCampaigns} className="flex flex-col items-end gap-1" messageClassName="max-w-96 text-right">
+      <SubmitButton variant="primary" size="sm" pendingLabel="Thinking…">
+        <Sparkles />
+        Generate with AI
       </SubmitButton>
     </ActionForm>
   );

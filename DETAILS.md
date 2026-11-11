@@ -30,14 +30,14 @@ The **worker** (`npm run worker`) is a separate long-running process that runs t
 
 | Job | Default schedule | What it does |
 |---|---|---|
-| **discover** | every 6h | For each active campaign, searches Google Maps for "niche in location". Saves businesses that have a website, skipping ones already known or on the do-not-contact list. Reads at most 3 result pages per campaign per run. |
+| **discover** | every 6h | Takes the 5 active campaigns that waited longest and searches Google Maps for "niche in location", up to 10 result pages each. Saves businesses that have a website, skipping known or do-not-contact ones. When fewer than 10 campaigns are active, the AI first adds 10 new niche + city campaigns (it sees past campaigns and how each niche performed). A campaign turns itself off once all its result pages are read. |
 | **scrape** | every 10 min | Crawls each new site, 3 at a time. Pulls out emails, the contact form (its fields, and whether it has a captcha), the logo, colours, services, images and phone. If there's an email or a form without a captcha → `qualified`. Otherwise → `disqualified`. AI can label unclear form fields and find the contact page. |
 | **build** | every 5 min | Sends each qualified lead's branding to Kyne Studio (`studio.kyne.dev/api/ledo/build`). The demo goes live at `<name>-demo.kyne.dev`. |
 | **build-poll** | every 2 min | Checks builds still pending. A build pending for more than 60 min is marked failed. Kyne can also report back sooner through a webhook. |
-| **outreach** | every 15 min | Contacts `demo_ready` leads. It tries the contact form first (a headless browser fills it in and takes a screenshot) and falls back to email. Only sends between 09:00 and 17:00, with a cap of 40 per day. Checks the do-not-contact list before every send. AI writes the message, and the template is the fallback. |
+| **outreach** | every 15 min | Contacts `demo_ready` leads. Sends on every channel it has: the contact form (a headless browser fills it in and takes a screenshot) and the email, both when both exist. Up to 40 businesses a day, paced across 09:00–17:00 with random gaps. Checks the do-not-contact list before every send. AI writes the message, and the template is the fallback. |
 | **social-discover** | every 3h at :15 | Each social source finds new accounts. There are 4 source types: **search** (web search for IG/FB posts), **hashtag**, **ad_library** (Facebook advertisers), and **accounts** (people who comment on a supplier's posts). Each run moves on to the next keyword, so calls are spread out. |
 | **social-enrich** | every 20 min | Fetches the public profile: followers, bio, bio links, WhatsApp number, last 10 posts and their comments. Accounts whose follower count is clearly outside the allowed range (from the search snippet) are rejected first, so no paid lookups are wasted on them. |
-| **social-qualify** | every 10 min | Free rules first: not private, 300–250k followers, posted in the last 7 days, no real website, and a **pain score** of at least 3. The pain score counts comments like "price?", "how to order", "available?". Then an AI pass checks it's a real seller in the right niche and lists their products. Each qualified account also adds up to 20 **lookalikes** (accounts it tags or collabs with). |
+| **social-qualify** | every 10 min | Free rules first: not private, 2k–2M followers (advertisers skip the minimum: they already pay for marketing), posted recently, and a **pain score** above the threshold. Having a website does not reject a lead (volume first: we build them a new one). The pain score counts comments like "price?", "how to order", "available?". Then an AI pass checks it's a real seller in the right niche and lists their products. Each qualified account also adds up to 20 **lookalikes** (accounts it tags or collabs with). |
 | **social-build** | every 5 min | Asks Kyne Studio for a store demo built from the seller's own posts and products (clothing themes 31–33). Then checks builds that are still pending. |
 | **social-draft** | every 5 min | Picks the channel: WhatsApp if a number was found, Messenger for FB pages, otherwise an Instagram DM, with email as the last resort. Writes the message (AI, under 70 words, with the demo link) → `ready`. The lead then appears in the intern queue. |
 
@@ -56,7 +56,7 @@ Username and password. There are two roles:
 - **Admin** (ADMIN_USER / ADMIN_PASSWORD): sees everything.
 - **Interns** (TEAM_USERS=`name:pass,…`): can only see `/social`. Any other page sends them back there.
 
-The session lasts 30 days. Changing someone's password signs them out.
+The session Lasts 1 year. Changing someone's password signs them out.
 
 ### Overview (`/`)
 
@@ -205,6 +205,16 @@ Tabs:
 ### Unsubscribe (`/u/<token>`), public
 
 This is the link at the bottom of every outreach email. It has one button, plus an optional "also block every address at this domain" checkbox, and puts the lead on the do-not-contact list.
+
+### Chrome extension (`extension/`)
+
+A side panel for the team, described in full in `EXTENSION.md`.
+- **On any website, Instagram profile or Facebook page,** it shows whether that business is already a lead: status, demo link, **Copy message** (the AI draft, copied to the clipboard) and **Mark sent**.
+- **If it isn't a lead,** **Recreate** reads the page, builds the demo at `<link>.kyne.dev` (your own link, or one made automatically) and drafts the message. It takes about 1–2 minutes and shows a spinner with each step.
+- **Waiting or rejected leads** can be recreated too: a person picking a business skips the filters.
+- **Sign-in:** interns use their TEAM_USERS login.
+- **Switching it off:** the panel has its own On/Off switch, and Settings → Chrome extension turns it off for everyone.
+- **Install:** `cd extension && npm install && npm run build`, then go to chrome://extensions → Load unpacked → `extension/dist`.
 
 ## 4. Outside pieces
 
