@@ -1,6 +1,6 @@
-// API smoke check for the extension endpoints. Needs `npm run dev` running: npx tsx scripts/ext-smoke.ts
+// API smoke check for the extension endpoints. Needs `npm run dev`, or LEDO_URL=https://ledo.kyne.dev: npx tsx scripts/ext-smoke.ts
 import "dotenv/config";
-const B = "http://localhost:3000/api/ext";
+const B = `${process.env.LEDO_URL ?? "http://localhost:3000"}/api/ext`;
 const j = async (path: string, init: RequestInit = {}, token?: string) => {
   const r = await fetch(B + path, { ...init, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
   return [r.status, await r.json()] as const;
