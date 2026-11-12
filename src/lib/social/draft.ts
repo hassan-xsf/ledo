@@ -15,7 +15,8 @@ export function socialVars(lead: SocialLead, settings: Pick<Settings, "sender">)
   return {
     handle: `@${lead.handle}`,
     name: lead.displayName || lead.handle,
-    demoUrl: lead.demoUrl?.replace(/^https?:\/\//, "") ?? "",
+    // Full URL: chat apps only make a link clickable with the scheme.
+    demoUrl: lead.demoUrl ?? "",
     niche: lead.ai?.niche || lead.category?.toLowerCase() || "products",
     senderName: sender.name,
     senderCompany: sender.company,
