@@ -80,6 +80,7 @@ export function checkDraft(channel: keyof typeof LIMITS, subject: string, body: 
   const contacts = [vars.senderWhatsapp, vars.senderEmail].filter(Boolean);
   if (!contacts.some((c) => body.includes(c))) return "sender contact details missing";
   if (/\{\{|\[(?:your|name|first|company|business)[^\]]*\]|<[a-z][^>]*>/i.test(`${subject}\n${body}`)) return "placeholder left in text";
+  if (/[—–]|\s-\s/.test(`${subject}\n${body}`)) return "dash in text";
   if (body.length > limit.chars) return `body too long (${body.length} chars)`;
   if (body.split(/\s+/).length > limit.words + 30) return "body too wordy";
   return null;
@@ -100,6 +101,7 @@ function systemPrompt(settings: Settings): string {
     `- email: subject under 70 characters, body under ${LIMITS.email.words} words. Do not add an unsubscribe line; it is appended automatically.`,
     `- form: this goes into their website contact form. Subject under 60 characters, body under ${LIMITS.form.words} words, no sign-off block beyond the name.`,
     "- Plain text only. No markdown, no emoji, no placeholders like [Name].",
+    "- Never use dashes: no em dash, no en dash, no spaced hyphen. Write like a person typing a quick message, with commas and full stops.",
     ai.extraInstructions ? `Also: ${ai.extraInstructions}` : "",
     'Return {"email": {"subject": string, "body": string}, "form": {"subject": string, "body": string}}.',
   ]

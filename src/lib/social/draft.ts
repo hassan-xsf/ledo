@@ -62,6 +62,7 @@ export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = fal
   if (hasWebsite && NO_SITE_CLAIM.test(text)) return "says they have no website, but they do";
   if (text.length > MAX_CHARS) return `too long (${text.length} chars)`;
   if (/\{\{|\[(?:your|name|handle|business)[^\]]*\]/i.test(text)) return "placeholder left in";
+  if (/[—–]|\s-\s/.test(text)) return "dash in text";
   return null;
 }
 
@@ -79,6 +80,7 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, template
       `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts or bio use. Keep the sign-off exactly as given, never translated.`,
       "Mention one true, specific thing (a service or project from their posts, a product, people asking for quotes or prices in comments). Never invent facts.",
       `Include this link exactly once: ${vars.demoUrl}`,
+      `Never use dashes (no em dash, no en dash, no spaced hyphen). Write like a person typing a quick message.`,
       `Under 70 words. Plain text, no hashtags, no emoji spam, no placeholders. Sign off as "${settings.sender.name}, ${settings.sender.company}".`,
       settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
       `Style example:\n${renderTemplate(template, vars)}`,
