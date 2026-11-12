@@ -20,6 +20,9 @@ Some notes in `CONVERSATION.md` are out of date. This file is newer and wins.
 - **SearXNG:**
   - Self-hosted on the Oracle VM (Docker, `127.0.0.1:8888`, nginx on port 80 under a secret path).
   - It's the default search engine. The URL is `SEARXNG_URL` in `.env`.
+  - Config: `~/searxng/settings.yml` on the VM (root-owned, edit with sudo, backup `settings.yml.bak`, not in any repo). Enabled engines: brave, google cse, yahoo, yandex, bing, mwmbl, fynd, privacywall, duckduckgo web. Off (CAPTCHA or denied): duckduckgo, qwant, google, gmx. Engine names must match `/config`; unknown names silently fall back to defaults. Upstream engines suspend it for "too many requests", so keep calls spaced.
+  - Also a discovery provider (`searxng_web`, `src/providers/web-discovery.ts`): searches the web for business sites. It runs after the Maps providers fail or are paced out. Set `discovery.webFirst` in settings to run it first (no UI toggle yet).
+- **Stock photos:** demos use self-hosted photos from `C:\Projects\the-templates\stock\<category>\`, served at `https://studio.kyne.dev/stock/<category>/<id>.jpg` (cached for a year). `serveSite` rewrites old Unsplash URLs in published sites to these.
 - **Instagram Graph API (Business Discovery) provider:**
   - The code is done (`graph` option in Settings → Providers).
   - It still needs a token. See TODOS.md.
