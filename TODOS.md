@@ -1,5 +1,19 @@
 # TODOs
 
+## Before the first real send (status 2026-11-12)
+
+Pipeline today: 521 website demos ready, 487 discovered, 6 qualified, 12 social drafts ready (865 social leads found). Nothing sent yet; auto-send is off.
+
+Needs the owner:
+- [ ] **Sending email**: pick the outreach mailbox/domain (see "Email deliverability" below), put SMTP_* in the VM `~/ledo/.env`, run the mail-tester check.
+- [ ] **Interns**: add them to `TEAM_USERS` (empty now) so they can log in to the extension and send DMs.
+- [ ] **Decide the daily send target** (40/day now) and turn on "Auto-submit contact forms" / "Auto-send emails" in Settings → Limits when ready.
+- [ ] **Cloudflare**: rate-limit rule on `/login` and `/api/ext/login`; regenerate the origin cert; add `ledo` to RESERVED in the Kyne worker.
+- [ ] **Instagram Graph token** (optional, replaces Apify; section below).
+- [ ] **Serper credits**: free tier looks like a one-time grant per key; watch Settings → Providers. When it runs out the SearXNG web provider takes over automatically.
+
+Open observations: Facebook direct fetch fails with HTTP 400; ~40% of scrapes fail because the sites themselves block or are down.
+
 ## Email deliverability
 
 Already fine: SPF, DKIM and DMARC on kyne.dev; plain-text emails; List-Unsubscribe
@@ -55,4 +69,5 @@ on port 80 under a secret path. URL lives in `.env` as `SEARXNG_URL`.
 - [ ] Move to HTTPS: add Cloudflare A record `search.ihassn.com` → 84.13.154.42 (proxied)
       + an origin cert, then switch the nginx block to 443 and update `SEARXNG_URL`.
       (The Cloudflare token in the-free-llm has no DNS access for ihassn.com.)
-- [ ] When Ledo itself runs on the VM, point `SEARXNG_URL` at `http://127.0.0.1:8888`.
+- [x] Ledo runs on the VM and uses `http://127.0.0.1:8888` (HTTPS item above no longer needed).
+- [ ] SearXNG config is not in any repo; keep `~/searxng/settings.yml` backed up (see NEW_CONVERSATION.md for the engine list).
