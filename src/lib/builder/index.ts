@@ -21,6 +21,8 @@ export const BUILD_TIMEOUT_MINUTES = 60;
 /** How long to wait between status polls of a pending build. */
 const POLL_RETRY_MINUTES = 2;
 const POLL_BATCH = 20;
+/** The builder's AI router has no free quota left (every provider failed). */
+const AI_OUTAGE = /all providers unavailable/i;
 
 const empty = (message: string): JobResult => ({ processed: 0, succeeded: 0, failed: 0, message });
 
@@ -32,7 +34,7 @@ export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
   const batch = await claimLeads("qualified", opts.limit ?? limits.buildBatch, opts.leadId);
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
 
-  for (const lead of batch) {
+  for (const [i, lead] of batch.entries()) {
     result.processed++;
     try {
       if (await isSuppressed([...lead.emails, lead.primaryEmail, lead.domain])) {
@@ -43,6 +45,11 @@ export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
       result.succeeded++;
     } catch (err) {
       result.failed++;
+      if (AI_OUTAGE.test(err instanceof Error ? err.message : String(err))) {
+        // Out of AI quota hits every lead the same: wait an hour, don't use up their attempts.
+        for (const l of batch.slice(i)) await releaseLead(l.id, 60);
+        return { ...result, message: "AI providers out of quota; builds paused for an hour" };
+      }
       await recordFailure(lead, "build", err);
     }
   }
