@@ -35,7 +35,7 @@ export function getTransport(): Transporter {
   return transport;
 }
 
-/** "Hassan <hassan@kyne.dev>" -> "hassan@kyne.dev" */
+/** "Hassan <hello@kyne.dev>" -> "hello@kyne.dev" */
 export function addressOf(from: string): string {
   return /<([^>]+)>/.exec(from)?.[1]?.trim() ?? from.trim();
 }
