@@ -54,6 +54,8 @@ Thanks,
   limits: {
     /** Max outreach messages per calendar day (UTC), across both channels. */
     dailyOutreachCap: 40,
+    /** Max emails per UTC day (scheduled sends). Contact forms are only limited by dailyOutreachCap. */
+    dailyEmailCap: 20,
     /** Leads handled per job run. */
     scrapeBatch: 10,
     buildBatch: 5,

@@ -55,7 +55,8 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
   return (
     <ActionForm action={saveLimits} className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {num("dailyOutreachCap", "Daily outreach cap", "Messages per UTC day, both channels.", 10_000)}
+        {num("dailyOutreachCap", "Daily outreach cap", "Businesses contacted per UTC day (forms + emails). Set high for no limit.", 10_000)}
+        {num("dailyEmailCap", "Daily email cap", "Scheduled emails per UTC day; forms are not limited by this.", 10_000)}
         {num("scrapeBatch", "Scrape batch", "Leads per scrape run.")}
         {num("buildBatch", "Build batch", "Demo builds requested per run.")}
         {num("outreachBatch", "Outreach batch", "Leads contacted per run.")}

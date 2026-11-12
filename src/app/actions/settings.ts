@@ -68,6 +68,7 @@ const hour = z.coerce.number().int().min(0, "0-24").max(24, "0-24");
 const limitsSchema = z
   .object({
     dailyOutreachCap: z.coerce.number().int().min(0).max(10_000),
+    dailyEmailCap: z.coerce.number().int().min(0).max(10_000),
     scrapeBatch: z.coerce.number().int().min(1).max(500),
     buildBatch: z.coerce.number().int().min(1).max(500),
     outreachBatch: z.coerce.number().int().min(1).max(500),
@@ -85,6 +86,7 @@ const limitsSchema = z
 export async function saveLimits(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
   const parsed = limitsSchema.safeParse({
     dailyOutreachCap: fd.get("dailyOutreachCap"),
+    dailyEmailCap: fd.get("dailyEmailCap"),
     scrapeBatch: fd.get("scrapeBatch"),
     buildBatch: fd.get("buildBatch"),
     outreachBatch: fd.get("outreachBatch"),

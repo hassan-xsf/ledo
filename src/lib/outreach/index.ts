@@ -52,7 +52,7 @@ export function pacedCap(now: Date, limits: Pick<Settings["limits"], "sendWindow
  * Businesses contacted so far today (UTC); form + email to one lead counts once. In live mode only real sends count; in
  * dry-run mode dry-run sends count too, so the cap behaves the same in testing.
  */
-export async function sentToday(): Promise<number> {
+export async function sentToday(channel?: ContactMethod): Promise<number> {
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
   const [row] = await db
@@ -62,6 +62,7 @@ export async function sentToday(): Promise<number> {
       and(
         eq(outreachMessages.status, "sent"),
         gte(outreachMessages.sentAt, startOfDay),
+        channel ? eq(outreachMessages.channel, channel) : undefined,
         env.OUTREACH_DRY_RUN ? undefined : eq(outreachMessages.dryRun, false),
       ),
     );
@@ -141,7 +142,9 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
     return "failed";
   }
   // A scheduled run only uses the channels switched on; the rest wait for a person.
-  const allowed = manual ? channels : channels.filter((c) => (c === "form" ? settings.limits.autoForm : settings.limits.autoEmail));
+  // Emails have their own daily cap (deliverability); forms only count toward dailyOutreachCap.
+  const emailRoom = manual || !channels.includes("email") || (await sentToday("email")) < settings.limits.dailyEmailCap;
+  const allowed = manual ? channels : channels.filter((c) => (c === "form" ? settings.limits.autoForm : settings.limits.autoEmail && emailRoom));
   if (allowed.length === 0) {
     // ponytail: parked a day so it doesn't block the batch; a person can still send it any time.
     await releaseLead(lead.id, 24 * 60);
