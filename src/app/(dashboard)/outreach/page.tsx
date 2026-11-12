@@ -84,7 +84,7 @@ export default async function OutreachPage({ searchParams }: { searchParams: Pro
           </div>
           <p className="mt-1.5 text-2xs text-subtle">
             Since 00:00 UTC. {dryRunEnv ? "Dry-run sends count toward the cap while dry run is on." : "Only real sends count."} Window{" "}
-            {String(limits.sendWindowStartHour).padStart(2, "0")}:00–{String(limits.sendWindowEndHour).padStart(2, "0")}:00 worker time.
+            {String(limits.sendWindowStartHour).padStart(2, "0")}:00–{String(limits.sendWindowEndHour).padStart(2, "0")}:00 in each lead's local time.
           </p>
         </div>
         <StatCard label="Forms today" value={formatNumber(today.forms)} icon={<FileText />} sub={today.dryRun ? <span className="text-tone-amber">{today.dryRun} dry run</span> : "submitted"} />

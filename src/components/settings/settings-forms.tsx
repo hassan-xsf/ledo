@@ -60,7 +60,7 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
         {num("scrapeBatch", "Scrape batch", "Leads per scrape run.")}
         {num("buildBatch", "Build batch", "Demo builds requested per run.")}
         {num("outreachBatch", "Outreach batch", "Leads contacted per run.")}
-        {num("sendWindowStartHour", "Send window start", "Hour 0-23, worker local time.", 24)}
+        {num("sendWindowStartHour", "Send window start", "Hour 0-23, in the lead's local time (from its address; worker time if unknown).", 24)}
         {num("sendWindowEndHour", "Send window end", "Outreach stops at this hour.", 24)}
       </div>
       <label className="flex items-center gap-2 text-[13px]">

@@ -9,6 +9,7 @@ import { addressOf, sendEmail } from "./email";
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
 import { renderFormMessage, unsubscribeUrl, type RenderedMessage } from "./templates";
+import { leadTimeZone, localHour } from "./timezone";
 
 export { sendTestEmail } from "./email";
 export { checkDraft, draftOutreach, type Draft, type OutreachCopy } from "./ai-copy";
@@ -28,9 +29,9 @@ const PERMANENT_FORM_FAILURES = new Set(["captcha"]);
 
 const empty = (message: string): JobResult => ({ processed: 0, succeeded: 0, failed: 0, message });
 
-/** True if `now` falls in [start, end) local hours. Supports windows that wrap midnight. */
-export function inSendWindow(now: Date, limits: Pick<Settings["limits"], "sendWindowStartHour" | "sendWindowEndHour">): boolean {
-  const h = now.getHours();
+/** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's). Supports windows that wrap midnight. */
+export function inSendWindow(now: Date, limits: Pick<Settings["limits"], "sendWindowStartHour" | "sendWindowEndHour">, timeZone?: string | null): boolean {
+  const h = localHour(now, timeZone);
   const { sendWindowStartHour: start, sendWindowEndHour: end } = limits;
   if (start === end) return true;
   return start < end ? h >= start && h < end : h >= start || h < end;
@@ -81,9 +82,7 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   const manual = opts.leadId !== undefined;
 
   if (!manual && !limits.autoForm && !limits.autoEmail) return empty("Auto-send is off (Settings → Limits)");
-  if (!manual && !inSendWindow(new Date(), limits)) {
-    return empty(`Outside send window (${limits.sendWindowStartHour}:00-${limits.sendWindowEndHour}:00)`);
-  }
+  // The send window is checked per lead, in the lead's own timezone (see contactLead).
   const sent = manual ? 0 : await sentToday();
   if (!manual && sent >= limits.dailyOutreachCap) return empty(`Daily cap of ${limits.dailyOutreachCap} reached`);
   const remaining = manual ? 1 : pacedCap(new Date(), limits) - sent;
@@ -95,12 +94,14 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
   try {
     // One at a time: the browser is shared and sites shouldn't see bursts.
-    for (const [i, lead] of batch.entries()) {
+    let attempted = false;
+    for (const lead of batch) {
       // Random 1-4 min gap between sends so they don't land at machine-regular times.
-      if (i > 0 && !manual && !env.OUTREACH_DRY_RUN) await new Promise((r) => setTimeout(r, 60_000 + Math.random() * 180_000));
+      if (attempted && !manual && !env.OUTREACH_DRY_RUN) await new Promise((r) => setTimeout(r, 60_000 + Math.random() * 180_000));
       result.processed++;
       try {
         const outcome = await contactLead(lead, settings, manual);
+        attempted = outcome !== "skipped";
         if (outcome === "contacted") result.succeeded++;
         else if (outcome === "failed") result.failed++;
       } catch (err) {
@@ -132,6 +133,12 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
   }
   if (!lead.demoUrl) {
     await transitionLead(lead, "qualified", { stage: "outreach", message: "No demo URL; sent back to be rebuilt" });
+    return "skipped";
+  }
+
+  // Business hours where the lead is, not where the worker is. Unknown location = the worker's clock.
+  if (!manual && !inSendWindow(new Date(), settings.limits, leadTimeZone(lead.address))) {
+    await releaseLead(lead.id, 60);
     return "skipped";
   }
 
