@@ -1,5 +1,5 @@
 import type { SocialLead } from "@/db/schema";
-import { getSettings, renderTemplate, type Settings } from "@/lib/settings";
+import { getSettings, renderTemplate, stripDashes, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialChannel } from "@/lib/types";
 import { aiAvailable, askText } from "@/providers/ai";
 import { claimSocial, recordSocialFailure, transitionSocial } from "./leads";
@@ -41,7 +41,7 @@ export function renderSocial(lead: SocialLead, channel: SocialChannel, kind: "in
 
 /** Chat apps show Markdown literally: "[x](url)" -> "url", drop **bold** / _italics_ / headings and wrapping quotes. */
 export function plainText(text: string): string {
-  return text
+  return stripDashes(text)
     .replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (_, label: string, url: string) => (label && !url.includes(label.replace(/^https?:\/\//, "")) ? `${label} ${url}` : url))
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/^#{1,6}\s+/gm, "")
@@ -81,7 +81,14 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, template
       "Mention one true, specific thing (a service or project from their posts, a product, people asking for quotes or prices in comments). Never invent facts.",
       `Include this link exactly once: ${vars.demoUrl}`,
       `Never use dashes (no em dash, no en dash, no spaced hyphen). Write like a person typing a quick message.`,
-      `Under 70 words. Plain text, no hashtags, no emoji spam, no placeholders. Sign off as "${settings.sender.name}, ${settings.sender.company}".`,
+      "The demo is already live. Never ask if they would like to see it live or go live; just tell them it is up and they can look whenever.",
+      "Layout, with a blank line between each part:",
+      "1. A short greeting on its own line (Hey! or Hi!).",
+      "2. One or two sentences naming something specific and true from their posts, then what you built, ending with a colon. The link goes on the next line by itself, with no full stop after it.",
+      "3. One sentence saying it is already live and they can look through it anytime.",
+      "4. One sentence: if they want to talk further, or need anything technical like a website, automation or similar, they can just reply here.",
+      `5. The sign-off on its own line.`,
+      `Under 80 words. Plain text, no hashtags, no emoji spam, no placeholders. Sign off as "${settings.sender.name}, ${settings.sender.company}".`,
       settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
       `Style example:\n${renderTemplate(template, vars)}`,
     ]

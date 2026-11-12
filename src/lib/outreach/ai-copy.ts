@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Lead } from "@/db/schema";
 import { aiAvailable, askJson } from "@/providers/ai";
-import type { Settings } from "@/lib/settings";
+import { stripDashes, type Settings } from "@/lib/settings";
 import { renderEmail, renderFormMessage, templateVars, type RenderedMessage } from "./templates";
 
 export interface Draft extends RenderedMessage {
@@ -62,8 +62,8 @@ function accept(
   fallback: Draft,
   finish: (body: string) => string = (b) => b,
 ): Draft {
-  const subject = draft.subject.replace(/\s+/g, " ").trim();
-  const body = draft.body.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const subject = stripDashes(draft.subject).replace(/\s+/g, " ").trim();
+  const body = stripDashes(draft.body).replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   const problem = checkDraft(channel, subject, body, vars);
   if (problem) {
     console.warn(`[ai] ${channel} draft rejected: ${problem}`);
@@ -102,6 +102,9 @@ function systemPrompt(settings: Settings): string {
     `- form: this goes into their website contact form. Subject under 60 characters, body under ${LIMITS.form.words} words, no sign-off block beyond the name.`,
     "- Plain text only. No markdown, no emoji, no placeholders like [Name].",
     "- Never use dashes: no em dash, no en dash, no spaced hyphen. Write like a person typing a quick message, with commas and full stops.",
+    "- The demo is already live. Never ask if they would like to see it live; say it is up and they can look anytime.",
+    "- Separate the greeting, the pitch, the link and the contact line with blank lines.",
+    `- Before the sign-off, say that if they want to talk further, or need anything technical like a website, automation or similar, they can just reply.`,
     ai.extraInstructions ? `Also: ${ai.extraInstructions}` : "",
     'Return {"email": {"subject": string, "body": string}, "form": {"subject": string, "body": string}}.',
   ]

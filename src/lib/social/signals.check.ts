@@ -87,5 +87,12 @@ assert.equal(
   assert.equal(checkSocialDraft(`Noticed you don't have a website yet: ${url}`, url, false), null);
 }
 
+{
+  // Dashes never survive: em/en dash and spaced hyphen become commas; hyphens in words and links stay.
+  assert.equal(plainText("Saw your project with Sarico — great work"), "Saw your project with Sarico, great work");
+  assert.equal(plainText("Hey! – take a look - it is live"), "Hey! take a look, it is live");
+  assert.equal(plainText("See https://tri-county-demo.kyne.dev now"), "See https://tri-county-demo.kyne.dev now");
+}
+
 console.log("social signals: all checks passed");
 process.exit(0);

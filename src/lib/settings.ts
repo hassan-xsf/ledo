@@ -144,9 +144,30 @@ Thanks,
   },
   /** Draft copy per channel. {{handle}} {{name}} {{demoUrl}} {{niche}} {{senderName}} {{senderCompany}} {{senderWhatsapp}} {{senderEmail}} */
   socialTemplates: {
-    whatsapp: `Hi! Saw a lot of people asking for prices on your recent posts, so I built you a store with all your pieces, prices and sizes, where they can order straight to your WhatsApp: {{demoUrl}}. It's free to look at, happy to set it up properly if you like it. {{senderName}}, {{senderCompany}}`,
-    instagram: `Your {{niche}} looks amazing. I noticed people keep asking how to order, so I made you a page with your products, prices and an order button: {{demoUrl}}. Let me know if you'd want it live! {{senderName}}, {{senderCompany}}`,
-    messenger: `Hi {{name}}! I noticed customers asking about prices and ordering on your posts, so I built you a simple store from your own posts: {{demoUrl}}. Free to look at, happy to set it up if you like it. {{senderName}}, {{senderCompany}}`,
+    whatsapp: `Hi!
+
+Saw a lot of people asking for prices on your recent posts, so I built you a store with all your pieces, prices and sizes, where they can order straight to your WhatsApp:
+{{demoUrl}}
+
+It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.
+
+{{senderName}}, {{senderCompany}}`,
+    instagram: `Hey!
+
+Your {{niche}} looks amazing. I noticed people keep asking how to order, so I made you a page with your products, prices and an order button:
+{{demoUrl}}
+
+It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.
+
+{{senderName}}, {{senderCompany}}`,
+    messenger: `Hi {{name}}!
+
+I noticed customers asking about prices and ordering on your posts, so I built you a simple store from your own posts:
+{{demoUrl}}
+
+It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.
+
+{{senderName}}, {{senderCompany}}`,
     emailSubject: "I built {{name}} a store from your posts",
     email: `Hi {{name}},
 
@@ -154,10 +175,17 @@ Thanks,
 
 {{demoUrl}}
 
-It's free to look at. If you like it, reply here or WhatsApp me on {{senderWhatsapp}}.
+It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, reply here or WhatsApp me on {{senderWhatsapp}}.
 
 {{senderName}}`,
-    followUp: `Hi again! Just checking you saw the store I made for you: {{demoUrl}}. Happy to change anything or set it up on your own name. {{senderName}}`,
+    followUp: `Hi again!
+
+Just checking you saw the store I made for you:
+{{demoUrl}}
+
+Happy to change anything or set it up on your own name.
+
+{{senderName}}`,
   },
   /** Which third-party provider does each job (see src/providers). */
   providers: {
@@ -230,5 +258,13 @@ export function themeFor(niches: Settings["niches"], niche: string | null | unde
 
 /** Replace {{key}} placeholders; unknown keys become empty strings. */
 export function renderTemplate(template: string, vars: Record<string, string | null | undefined>) {
-  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => vars[k] ?? "");
+  return stripDashes(template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => vars[k] ?? ""));
+}
+
+/**
+ * Messages never contain em/en dashes or a spaced hyphen (they read as AI-written): "great work — thanks" -> "great work, thanks".
+ * Hyphens inside words and links ("tri-county", "foo-demo.kyne.dev") stay.
+ */
+export function stripDashes(text: string): string {
+  return text.replace(/[ \t]*[—–][ \t]*/g, ", ").replace(/[ \t]+-[ \t]+/g, ", ").replace(/,\s*,/g, ",").replace(/,([.!?])/g, "$1").replace(/([.!?]),/g, "$1");
 }
