@@ -25,8 +25,9 @@ function href(params: Record<string, string | undefined>) {
 export default async function JobsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const filters = parseJobRunFilters(await searchParams);
   const [jobs, { rows, total }] = await Promise.all([getJobHealth(), listJobRuns(filters)]);
-  const params = { job: filters.job, status: filters.status };
+  const params = { job: filters.job, status: filters.status, idle: filters.showIdle ? "show" : undefined };
   const labels = Object.fromEntries(jobs.map((j) => [j.name, j.label]));
+  const descriptions = Object.fromEntries(jobs.map((j) => [j.name, j.description]));
 
   const jobTabs: TabItem[] = [
     { key: "all", label: "All jobs", href: href({ ...params, job: undefined }) },
@@ -81,8 +82,8 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
               </dd>
               <dt className="text-subtle">24h</dt>
               <dd className="num text-right text-muted">
-                {j.runs24h} runs · {formatNumber(j.processed24h)} items
-                {j.errors24h ? <span className="text-tone-red"> · {j.errors24h} err</span> : null}
+                {j.runs24h} runs · {formatNumber(j.processed24h)} pulled · {formatNumber(j.succeeded24h)} ok
+                {j.failed24h ? <span className="text-tone-red"> · {formatNumber(j.failed24h)} failed</span> : null}
               </dd>
             </dl>
             <div className="mt-auto px-4 pb-3 pt-3">
@@ -107,16 +108,23 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
               ]}
               active={filters.status ?? "all"}
             />
+            <LinkTabs
+              items={[
+                { key: "hide", label: "Hide idle", href: href({ ...params, idle: undefined }) },
+                { key: "show", label: "Show idle", href: href({ ...params, idle: "show" }) },
+              ]}
+              active={filters.showIdle ? "show" : "hide"}
+            />
           </div>
         </div>
         {rows.length === 0 ? (
           <EmptyState
             icon={<Timer />}
-            title={filters.job || filters.status ? "No runs match this filter" : "No job runs yet"}
+            title={filters.job || filters.status || !filters.showIdle ? "No runs match this filter" : "No job runs yet"}
             description={
-              filters.job || filters.status ? (
-                <Link href="/jobs" className="underline">
-                  Show all runs
+              filters.job || filters.status || !filters.showIdle ? (
+                <Link href={href({ idle: "show" })} className="underline">
+                  Show all runs, including idle
                 </Link>
               ) : (
                 "Start the worker or press Run now on a job above. Every run is recorded here."
@@ -132,7 +140,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                     <th>Job</th>
                     <th>Trigger</th>
                     <th>Status</th>
-                    <th className="text-right">Processed</th>
+                    <th className="text-right">Pulled</th>
                     <th className="text-right">OK</th>
                     <th className="text-right">Failed</th>
                     <th className="text-right">Duration</th>
@@ -148,6 +156,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
                           {labels[r.job] ?? r.job}
                         </Link>
                         <span className="num block text-2xs text-subtle">#{r.id}</span>
+                        <span className="mt-0.5 block max-w-[240px] text-2xs leading-snug text-subtle">{descriptions[r.job]}</span>
                       </td>
                       <td>
                         <span className={cn("font-mono text-2xs", r.trigger === "manual" ? "text-tone-sky" : "text-muted")}>{r.trigger}</span>

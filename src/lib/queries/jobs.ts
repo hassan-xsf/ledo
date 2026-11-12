@@ -19,6 +19,8 @@ export interface JobHealth {
   runs24h: number;
   errors24h: number;
   processed24h: number;
+  succeeded24h: number;
+  failed24h: number;
 }
 
 export async function getJobHealth(): Promise<JobHealth[]> {
@@ -30,6 +32,8 @@ export async function getJobHealth(): Promise<JobHealth[]> {
         runs: sql<number>`count(*)::int`.mapWith(Number),
         errors: sql<number>`(count(*) filter (where ${jobRuns.status} = 'error'))::int`.mapWith(Number),
         processed: sql<number>`coalesce(sum(${jobRuns.processed}), 0)::int`.mapWith(Number),
+        succeeded: sql<number>`coalesce(sum(${jobRuns.succeeded}), 0)::int`.mapWith(Number),
+        failed: sql<number>`coalesce(sum(${jobRuns.failed}), 0)::int`.mapWith(Number),
       })
       .from(jobRuns)
       .where(gte(jobRuns.startedAt, sql`now() - interval '24 hours'`))
@@ -64,6 +68,8 @@ export async function getJobHealth(): Promise<JobHealth[]> {
       runs24h: s?.runs ?? 0,
       errors24h: s?.errors ?? 0,
       processed24h: s?.processed ?? 0,
+      succeeded24h: s?.succeeded ?? 0,
+      failed24h: s?.failed ?? 0,
     };
   });
 }
@@ -73,6 +79,8 @@ export const JOB_RUNS_PAGE_SIZE = 50;
 export interface JobRunFilters {
   job?: JobName;
   status?: JobStatus;
+  /** Include successful runs that found nothing to do (hidden by default; most cron ticks are these). */
+  showIdle: boolean;
   page: number;
 }
 
@@ -83,6 +91,7 @@ export function parseJobRunFilters(sp: Record<string, string | string[] | undefi
   return {
     job: (JOB_NAMES as readonly string[]).includes(job ?? "") ? (job as JobName) : undefined,
     status: (JOB_STATUSES as readonly string[]).includes(status ?? "") ? (status as JobStatus) : undefined,
+    showIdle: one("idle") === "show",
     page: Math.max(1, Number.parseInt(one("page") ?? "1", 10) || 1),
   };
 }
@@ -91,6 +100,7 @@ export async function listJobRuns(f: JobRunFilters) {
   const conds: SQL[] = [];
   if (f.job) conds.push(eq(jobRuns.job, f.job));
   if (f.status) conds.push(eq(jobRuns.status, f.status));
+  if (!f.showIdle) conds.push(sql`not (${jobRuns.status} = 'success' and ${jobRuns.processed} = 0)`);
   const where = conds.length ? and(...conds) : undefined;
 
   const [rows, [{ total }]] = await Promise.all([
