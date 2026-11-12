@@ -3,6 +3,7 @@ import { claimLeads, isSuppressed, recordFailure, transitionLead } from "@/lib/p
 import { aiAvailable } from "@/providers/ai";
 import { getSetting } from "@/lib/settings";
 import type { JobOptions, JobResult } from "@/lib/types";
+import { SiteUnreachableError } from "./crawl";
 import { scrapeSite, type ScrapeResult } from "./scrape";
 
 export { scrapeSite, type ScrapeResult } from "./scrape";
@@ -35,7 +36,14 @@ async function scrapeLead(lead: Lead, useAi: boolean) {
     return;
   }
 
-  const result = await scrapeSite(lead.websiteUrl, {}, { useAi });
+  let result: ScrapeResult;
+  try {
+    result = await scrapeSite(lead.websiteUrl, {}, { useAi });
+  } catch (err) {
+    if (!(err instanceof SiteUnreachableError)) throw err;
+    await transitionLead(lead, "disqualified", { stage: "scrape", message: `Site unreachable: ${err.message}` });
+    return;
+  }
   const data = {
     pagesCrawled: result.pagesCrawled,
     finalUrl: result.finalUrl,

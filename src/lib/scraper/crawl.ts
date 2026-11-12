@@ -140,6 +140,12 @@ function describeFetchError(err: unknown): string {
   return cause?.code ?? cause?.message ?? err.message;
 }
 
+/** The site will never be scrapeable (dead domain, auth wall); retrying is pointless. */
+export class SiteUnreachableError extends Error {}
+
+const PERMANENT_HTTP = new Set([401, 403, 404, 410]);
+const PERMANENT_NET = new Set(["ENOTFOUND", "ERR_TLS_CERT_ALTNAME_INVALID", "CERT_HAS_EXPIRED"]);
+
 function samePage(a: string, b: string): boolean {
   const strip = (u: string) => u.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/+$/, "");
   return strip(a) === strip(b);
@@ -158,9 +164,12 @@ export async function crawlSite(startUrl: string, opts: CrawlOptions): Promise<C
   }
 
   const home = await fetchResource(start, opts).catch((err: unknown) => {
-    throw new Error(`Homepage fetch failed: ${describeFetchError(err)}`);
+    const reason = describeFetchError(err);
+    throw new (PERMANENT_NET.has(reason) ? SiteUnreachableError : Error)(`Homepage fetch failed: ${reason}`);
   });
-  if (home.status >= 400) throw new Error(`Homepage returned HTTP ${home.status}`);
+  if (home.status >= 400) {
+    throw new (PERMANENT_HTTP.has(home.status) ? SiteUnreachableError : Error)(`Homepage returned HTTP ${home.status}`);
+  }
   if (!home.body) throw new Error(`Homepage is not HTML (${home.contentType || "unknown type"})`);
 
   const finalUrl = home.url;
