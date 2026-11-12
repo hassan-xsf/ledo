@@ -54,7 +54,7 @@ export const BLOCKED_HOSTS = [
   "squarespace.com",
   "jobber.com",
   "getjobber.com",
-  "housecallpro.com", "wikipedia.org", "reddit.com", "amazon.com", "bing.com", "duckduckgo.com",
+  "housecallpro.com", "microsoft.com", "thespruce.com", "dwgmodels.com", "brightview.com", "trugreen.com", "lawndoctor.com", "davey.com", "homedepot.com", "lowes.com", "forbes.com", "bobvila.com", "thisoldhouse.com", "wikipedia.org", "reddit.com", "amazon.com", "bing.com", "duckduckgo.com",
 ];
 
 /** True if the host is (a subdomain of) a blocked host. */

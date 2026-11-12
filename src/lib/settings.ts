@@ -91,6 +91,8 @@ Thanks,
     autoCampaigns: true,
     minActiveCampaigns: 10,
     ideasPerBatch: 10,
+    /** Try free web search (SearXNG) before the paid Maps quotas. Off = Maps first, web search once they run out. */
+    webFirst: false,
   },
   ai: {
     /** Have the AI write each lead's message; the templates above are the fallback. */

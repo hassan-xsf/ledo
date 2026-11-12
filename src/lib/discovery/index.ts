@@ -8,6 +8,7 @@ import { cleanWebsiteUrl } from "./filters";
 import { suggestCampaigns } from "./ideas";
 import { googlePlacesProvider } from "@/providers/google-places";
 import { serpapiMapsProvider, serperMapsProvider } from "@/providers/google-maps";
+import { searxngWebProvider } from "@/providers/web-discovery";
 import type { DiscoveryProvider } from "./provider";
 
 export { BLOCKED_HOSTS, cleanWebsiteUrl, isBlockedHost } from "./filters";
@@ -54,7 +55,7 @@ async function discoverForCampaign(
   // Cursors are provider-specific ("serper_maps|2"); another provider's cursor restarts at page 0 (dedup skips known places).
   const [cursorOwner, ...rest] = (campaign.cursor ?? "").split("|");
   // Fresh campaigns start past the top-ranked pages (Places uses opaque tokens, so it starts at page 1).
-  const pageCursor = provider.name !== "google_places" && skipTopPages > 0 ? String(skipTopPages) : null;
+  const pageCursor = provider.name !== "google_places" && provider.name !== "searxng_web" && skipTopPages > 0 ? String(skipTopPages) : null;
   let cursor: string | null = cursorOwner === provider.name ? rest.join("|") || null : pageCursor;
   let exhausted = false;
 
@@ -115,18 +116,20 @@ async function discoverForCampaign(
   return stats;
 }
 
-/** Tried in order; a campaign falls through to the next one on any error (quota, rate limit). */
-const PROVIDER_ORDER: DiscoveryProvider[] = [serperMapsProvider, serpapiMapsProvider, googlePlacesProvider];
+/** Tried in order; a campaign falls through to the next one on any error (quota, rate limit). Web search has no quota, so it is the last resort. */
+const MAPS_ORDER: DiscoveryProvider[] = [serperMapsProvider, serpapiMapsProvider, googlePlacesProvider, searxngWebProvider];
 
 /** Phase 1a: search each active campaign for new businesses with websites. */
 export async function runDiscoveryJob(opts: JobOptions = {}): Promise<JobResult> {
+  const [cfg, niches] = await Promise.all([getSetting("discovery"), getSetting("niches")]);
+  // webFirst: spend no Maps quota; the Maps providers only run when web search fails.
+  const PROVIDER_ORDER = cfg.webFirst ? [searxngWebProvider, ...MAPS_ORDER.slice(0, -1)] : MAPS_ORDER;
   const ready = await Promise.all(PROVIDER_ORDER.map(async (p) => !(await p.unavailableReason())));
   const providers = PROVIDER_ORDER.filter((_, i) => ready[i]);
   if (!providers.length) {
-    return { processed: 0, succeeded: 0, failed: 0, message: "Discovery skipped: set SERPER_API_KEY, SERPAPI_KEY or GOOGLE_PLACES_API_KEY" };
+    return { processed: 0, succeeded: 0, failed: 0, message: "Discovery skipped: set SEARXNG_URL, SERPER_API_KEY, SERPAPI_KEY or GOOGLE_PLACES_API_KEY" };
   }
 
-  const [cfg, niches] = await Promise.all([getSetting("discovery"), getSetting("niches")]);
   // Only niches the builder has themes for (Settings → Niches).
   const supported = sql`lower(${campaigns.niche}) in (${sql.join(nicheNames(niches, "website").map((n) => sql`${n}`), sql`, `)})`;
   const notes: string[] = [];

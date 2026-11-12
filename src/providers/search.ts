@@ -134,7 +134,7 @@ async function brave(q: string, page: number, country?: string): Promise<SearchR
   return (data.web?.results ?? []).map((r) => ({ url: r.url, title: r.title ?? "", snippet: stripTags(r.description ?? "") }));
 }
 
-async function searxng(q: string, page: number): Promise<SearchResult[]> {
+export async function searxng(q: string, page: number): Promise<SearchResult[]> {
   const base = (await credential("SEARXNG_URL")).replace(/\/+$/, "");
   const params = new URLSearchParams({ q, format: "json", pageno: String(page + 1) });
   const data = (await getJson(`${base}/search?${params}`, { headers: { Accept: "application/json" } })) as {
