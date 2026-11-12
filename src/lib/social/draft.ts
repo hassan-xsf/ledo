@@ -66,31 +66,23 @@ export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = fal
   return null;
 }
 
-export async function aiDraft(lead: SocialLead, channel: SocialChannel, template: string, settings: Settings): Promise<string | null> {
+export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings: Settings): Promise<string | null> {
   const vars = socialVars(lead, settings);
   const posts = sortedPosts(lead.posts).slice(0, 5);
   const site = ownWebsite(lead);
   const text = await askText({
     task: "write_social",
     system: [
-      `You write one short first message from ${settings.sender.name} (${settings.sender.company}) to a small business on ${channel === "whatsapp" ? "WhatsApp" : channel === "messenger" ? "Facebook Messenger" : "Instagram DM"}.`,
+      `You write the personal middle of a first message from ${settings.sender.name} (${settings.sender.company}) to a small business on ${channel === "whatsapp" ? "WhatsApp" : channel === "messenger" ? "Facebook Messenger" : "Instagram DM"}. Code adds the greeting, the link and the sign-off, so write only this middle part.`,
       site
-        ? `They already have a website (${site}). ${settings.sender.name} built them a free, fresh redesign of it from their own posts and photos. Pitch it as a modern upgrade of their site. Never say or hint that they have no website, and never criticise their current one. The goal is a reply.`
-        : `${settings.sender.name} already built them a free website from their own posts and photos (an online store if they sell products). The goal is a reply.`,
-      `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts or bio use. Keep the sign-off exactly as given, never translated.`,
-      "Mention one true, specific thing (a service or project from their posts, a product, people asking for quotes or prices in comments). Never invent facts.",
-      `Include this link exactly once: ${vars.demoUrl}`,
-      `Never use dashes (no em dash, no en dash, no spaced hyphen). Write like a person typing a quick message.`,
-      "The demo is already live. Never ask if they would like to see it live or go live; just tell them it is up and they can look whenever.",
-      "Layout, with a blank line between each part:",
-      "1. A short greeting on its own line (Hey! or Hi!).",
-      "2. One or two sentences naming something specific and true from their posts, then what you built, ending with a colon. The link goes on the next line by itself, with no full stop after it.",
-      "3. One sentence saying it is already live and they can look through it anytime.",
-      "4. One sentence: if they want to talk further, or need anything technical like a website, automation or similar, they can just reply here.",
-      `5. The sign-off on its own line.`,
-      `Under 80 words. Plain text, no hashtags, no emoji spam, no placeholders. Sign off as "${settings.sender.name}, ${settings.sender.company}".`,
+        ? `They already have a website (${site}). ${settings.sender.name} built them a free, fresh redesign of it from their own posts and photos. Pitch it as a modern upgrade of their site. Never say or hint that they have no website, and never criticise their current one.`
+        : `${settings.sender.name} already built them a free website from their own posts and photos (an online store if they sell products).`,
+      `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts or bio use.`,
+      "One or two short sentences: mention one true, specific thing (a service or project from their posts, a product, people asking for quotes or prices in comments), then say what you built. Never invent facts.",
+      "End with a colon, because the link follows on the next line. Do not write the link, a greeting, a sign-off, or anything about it being live or replying.",
+      "Never use dashes (no em dash, no en dash, no spaced hyphen). Write like a person typing a quick message. Under 45 words, plain text, no hashtags, no emoji, no placeholders.",
       settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
-      `Style example:\n${renderTemplate(template, vars)}`,
+      "Example: Saw your recent kitchen remodel in Austin, great work. I built a fresh, modern version of your site using your own photos and posts:",
     ]
       .filter(Boolean)
       .join("\n"),
@@ -108,8 +100,29 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, template
     maxTokens: 250,
     temperature: 0.6,
   });
-  const clean = text ? plainText(text) : null;
-  return clean && !checkSocialDraft(clean, vars.demoUrl, !!site) ? clean : null;
+  const hook = text ? hookOf(text) : null;
+  if (!hook) return null;
+  const message = composeDraft(hook, vars, settings);
+  return checkSocialDraft(message, vars.demoUrl, !!site) ? null : message;
+}
+
+/** Fixed part of every DM: reply offer. The demo is already live, so never ask to "see it live". */
+const CLOSING = "It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.";
+
+/** Greeting, the personal line, the link on its own line, the closing and the sign-off, each separated by a blank line. */
+export function composeDraft(hook: string, vars: Record<string, string>, settings: Pick<Settings, "sender">): string {
+  return `Hey!\n\n${hook}\n${vars.demoUrl}\n\n${CLOSING}\n\n${settings.sender.name}, ${settings.sender.company}`;
+}
+
+/** The AI's middle line, tidied: no greeting or link, one line, ends with a colon. Null if nothing usable. */
+export function hookOf(text: string): string | null {
+  const hook = plainText(text)
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/^(?:hey|hi|hello)(?:\s+there)?\s*[!.,]\s*/i, "")
+    .replace(/\s*\n+\s*/g, " ")
+    .replace(/[\s.,;:!?]+$/, "")
+    .trim();
+  return hook.length >= 20 && hook.length <= 320 ? `${hook}:` : null;
 }
 
 export async function runSocialDraftJob(opts: JobOptions = {}): Promise<JobResult> {
@@ -124,7 +137,7 @@ export async function runSocialDraftJob(opts: JobOptions = {}): Promise<JobResul
       let channel = chooseChannel(lead);
       if (!channelTarget(channel, lead)) channel = lead.businessEmail ? "email" : "instagram";
       const template = renderSocial(lead, channel, "initial", settings);
-      const ai = settings.ai.personalizeMessages && aiAvailable() && channel !== "email" ? await aiDraft(lead, channel, templateFor(channel, "initial", settings), settings) : null;
+      const ai = settings.ai.personalizeMessages && aiAvailable() && channel !== "email" ? await aiDraft(lead, channel, settings) : null;
       await transitionSocial(lead, "ready", {
         message: `Draft ready for ${channel} (${ai ? "AI" : "template"})`,
         patch: { channel, draft: ai ?? template.body, draftBy: ai ? "ai" : "template" },

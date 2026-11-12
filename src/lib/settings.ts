@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS = {
   sender: {
     name: "Hassan",
     company: "Kyne.dev",
-    email: "hassan@kyne.dev",
+    email: "hello@kyne.dev",
     whatsapp: "+00 000 000 0000",
     website: "https://kyne.dev",
     phone: "",

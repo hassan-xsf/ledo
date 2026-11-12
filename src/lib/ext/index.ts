@@ -10,7 +10,7 @@ import { isSuppressed, logEvent, normalizeDomain, transitionLead } from "@/lib/p
 import { scrapeSite } from "@/lib/scraper";
 import { getSettings, nicheNames, type Settings } from "@/lib/settings";
 import { runSocialBuildJob } from "@/lib/social/build";
-import { aiDraft, renderSocial, runSocialDraftJob, templateFor } from "@/lib/social/draft";
+import { aiDraft, renderSocial, runSocialDraftJob } from "@/lib/social/draft";
 import { profilePatch } from "@/lib/social/enrich";
 import { logSocialEvent, normalizeHandle, profileUrl, transitionSocial } from "@/lib/social/leads";
 import { aiVerdict } from "@/lib/social/qualify";
@@ -598,7 +598,7 @@ export async function draftFor(
   if (kindOfMsg === "initial" && l.draft && !opts.regenerate && channel === l.channel) return { ok: true, text: l.draft, channel, subject };
 
   const useAi = kindOfMsg === "initial" && channel !== "email" && settings.ai.personalizeMessages && aiAvailable();
-  const ai = useAi ? await aiDraft(l, channel, templateFor(channel, "initial", settings), settings) : null;
+  const ai = useAi ? await aiDraft(l, channel, settings) : null;
   const text = ai ?? renderSocial(l, channel, kindOfMsg, settings).body;
   if (kindOfMsg === "initial" && (l.status === "ready" || l.status === "demo_ready")) {
     await db.update(socialLeads).set({ draft: text, channel, draftBy: ai ? "ai" : "template" }).where(eq(socialLeads.id, id));

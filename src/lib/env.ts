@@ -31,7 +31,7 @@ const schema = z.object({
   SMTP_SECURE: bool(false),
   SMTP_USER: z.string().default(""),
   SMTP_PASS: z.string().default(""),
-  MAIL_FROM: z.string().default("Hassan from Kyne.dev <hassan@kyne.dev>"),
+  MAIL_FROM: z.string().default("Hassan from Kyne.dev <hello@kyne.dev>"),
   PLAYWRIGHT_HEADLESS: bool(true),
 
   AI_MOCK: bool(true),
