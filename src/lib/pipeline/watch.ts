@@ -11,10 +11,12 @@ const BUSY_HOURS = [11, 17] as const;
 /** No real send for this long during busy hours, with leads due, means outreach is stuck. */
 const STALL_MINUTES = 90;
 const STALL_REPEAT_HOURS = 6;
-/** Chicago hour the daily summary goes out (after the West Coast window closes). */
-const SUMMARY_HOUR = 19;
 const CHICAGO = "America/Chicago";
+/** Send windows are in each lead's local time: Eastern opens an hour before Chicago, Pacific closes two hours after. */
+const EASTERN_AHEAD = 1;
+const PACIFIC_BEHIND = 2;
 
+const START_SENT = "Start notice sent";
 const STALL_SENT = "Stall alert sent";
 const SUMMARY_SENT = "Daily summary sent";
 
@@ -30,7 +32,7 @@ async function alreadySent(prefix: string, since: Date): Promise<boolean> {
 }
 
 /**
- * watch: alerts (hNotis) when outreach quietly stops sending, and a daily summary.
+ * watch: hNotis when the sending period starts, an alert if outreach quietly stops, and a summary when it ends.
  * Job failures and stuck jobs are alerted by the worker itself; a dead VM by the GitHub uptime check.
  */
 export async function runWatchJob(): Promise<JobResult> {
@@ -39,6 +41,18 @@ export async function runWatchJob(): Promise<JobResult> {
   const messages: string[] = [];
 
   const { limits } = await getSettings();
+  const autoSend = limits.autoForm || limits.autoEmail;
+  const startHour = (limits.sendWindowStartHour - EASTERN_AHEAD + 24) % 24;
+  const summaryHour = (limits.sendWindowEndHour + PACIFIC_BEHIND) % 24;
+
+  if (autoSend && hour >= startHour && hour < summaryHour && !(await alreadySent(START_SENT, hoursAgo(hour - startHour + 1)))) {
+    const [due] = await db.select({ n: count() }).from(leads).where(eq(leads.status, "demo_ready"));
+    const text = `Sending started (East Coast ${limits.sendWindowStartHour}:00). ${due?.n ?? 0} demos waiting. ` +
+      `Caps today: ${limits.dailyOutreachCap} total, ${limits.dailyEmailCap} emails. Forms ${limits.autoForm ? "on" : "off"}, emails ${limits.autoEmail ? "on" : "off"}.`;
+    await notify("Ledo: sending started", text);
+    messages.push(`${START_SENT}: ${text}`);
+  }
+
   if ((limits.autoForm || limits.autoEmail) && hour >= BUSY_HOURS[0] && hour < BUSY_HOURS[1]) {
     const [due] = await db
       .select({ n: count() })
@@ -56,15 +70,26 @@ export async function runWatchJob(): Promise<JobResult> {
     }
   }
 
-  if (hour >= SUMMARY_HOUR && !(await alreadySent(SUMMARY_SENT, hoursAgo(hour - SUMMARY_HOUR + 1)))) {
+  if (hour >= summaryHour && !(await alreadySent(SUMMARY_SENT, hoursAgo(hour - summaryHour + 1)))) {
     const day = hoursAgo(24);
     const [sent] = await db
       .select({
-        forms: sql<number>`count(distinct ${outreachMessages.leadId}) filter (where ${outreachMessages.channel} = 'form')`,
-        emails: sql<number>`count(distinct ${outreachMessages.leadId}) filter (where ${outreachMessages.channel} = 'email')`,
+        forms: sql<number>`count(*) filter (where ${outreachMessages.channel} = 'form' and ${outreachMessages.status} = 'sent')`,
+        emails: sql<number>`count(*) filter (where ${outreachMessages.channel} = 'email' and ${outreachMessages.status} = 'sent')`,
+        formFails: sql<number>`count(*) filter (where ${outreachMessages.channel} = 'form' and ${outreachMessages.status} = 'failed')`,
+        emailFails: sql<number>`count(*) filter (where ${outreachMessages.channel} = 'email' and ${outreachMessages.status} = 'failed')`,
       })
       .from(outreachMessages)
-      .where(and(eq(outreachMessages.status, "sent"), eq(outreachMessages.dryRun, false), gte(outreachMessages.sentAt, day)));
+      .where(and(eq(outreachMessages.dryRun, false), gte(outreachMessages.createdAt, day)));
+    const moved = Object.fromEntries(
+      (
+        await db
+          .select({ to: leadEvents.toStatus, n: sql<number>`count(distinct ${leadEvents.leadId})` })
+          .from(leadEvents)
+          .where(and(eq(leadEvents.type, "status_change"), gte(leadEvents.createdAt, day)))
+          .groupBy(leadEvents.toStatus)
+      ).map((r) => [r.to, Number(r.n)]),
+    );
     const byStatus = Object.fromEntries(
       (await db.select({ status: leads.status, n: count() }).from(leads).groupBy(leads.status)).map((r) => [r.status, r.n]),
     );
@@ -74,9 +99,11 @@ export async function runWatchJob(): Promise<JobResult> {
       .from(leadEvents)
       .where(and(eq(leadEvents.toStatus, "replied"), gte(leadEvents.createdAt, day)));
     const text =
-      `Last 24h: ${sent?.forms ?? 0} forms, ${sent?.emails ?? 0} emails sent, ${built?.n ?? 0} demos built, ${replies?.n ?? 0} replies. ` +
-      `Waiting: ${byStatus.demo_ready ?? 0} demo ready, ${byStatus.handoff ?? 0} for a person (Forms tab), ${byStatus.failed ?? 0} failed (retried).`;
-    await notify("Ledo daily summary", text);
+      `Contacted ${moved.contacted ?? 0} businesses. Sent: ${sent?.forms ?? 0} forms, ${sent?.emails ?? 0} emails. ` +
+      `Failed: ${sent?.formFails ?? 0} form tries, ${sent?.emailFails ?? 0} emails. To a person: ${moved.handoff ?? 0}. ` +
+      `Demos built ${built?.n ?? 0}, replies ${replies?.n ?? 0}. ` +
+      `Waiting: ${byStatus.demo_ready ?? 0} demo ready, ${byStatus.handoff ?? 0} in the Forms tab, ${byStatus.failed ?? 0} failed (retried later).`;
+    await notify("Ledo: sending ended, today's summary", text);
     messages.push(`${SUMMARY_SENT}: ${text}`);
   }
 

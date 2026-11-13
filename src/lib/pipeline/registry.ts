@@ -109,7 +109,7 @@ export const JOBS: Record<JobName, JobDefinition> = {
   watch: {
     name: "watch",
     label: "Watch",
-    description: "Alert (hNotis) when outreach quietly stops sending, and send the daily summary at 19:00 Chicago.",
+    description: "hNotis when sending starts (9:00 Eastern), an alert if outreach quietly stops, and a summary when it ends (17:00 Pacific).",
     // Off the :00/:05 minutes, where most jobs start.
     schedule: "7-59/15 * * * *",
     run: runWatchJob,
