@@ -7,6 +7,7 @@ import { closeBrowser } from "@/lib/outreach/form";
 import { JOBS, effectiveSchedule, scheduleEnvKey } from "@/lib/pipeline/registry";
 import { runJob, type JobTrigger, type RunJobOutcome } from "@/lib/pipeline/run-job";
 import { getSetting, type Settings } from "@/lib/settings";
+import { notify } from "@/providers/hnotis";
 import { JOB_NAMES, type JobName } from "@/lib/types";
 
 /**
@@ -21,6 +22,7 @@ import { JOB_NAMES, type JobName } from "@/lib/types";
  *                                    Settings → Schedules wins and is reloaded every minute
  *   TZ=Europe/London                  timezone for schedules (and the send window)
  *   WORKER_SHUTDOWN_TIMEOUT_MS=120000 how long to wait for running jobs on shutdown
+ *   WORKER_JOB_MAX_MINUTES=30         a run longer than this is stuck: alert and exit, systemd restarts the worker
  */
 
 const USAGE = `Usage: npm run worker [-- --once <job>]
@@ -37,6 +39,14 @@ const tasks = new Map<JobName, { task: ScheduledTask; expression: string }>();
 let reloadTimer: NodeJS.Timeout | undefined;
 const RELOAD_MS = 60_000;
 let shuttingDown = false;
+
+/** When each running job started, for the watchdog. */
+const started = new Map<JobName, number>();
+// ponytail: one limit for every job; give slow jobs their own if one legitimately runs longer.
+const JOB_MAX_MS = (Number(process.env.WORKER_JOB_MAX_MINUTES) || 30) * 60_000;
+/** Failed runs in a row per job; an alert goes out at ALERT_AFTER and again when it recovers. */
+const errorStreak = new Map<JobName, number>();
+const ALERT_AFTER = 3;
 
 function log(message: string) {
   console.log(`${new Date().toISOString()} ${message}`);
@@ -81,10 +91,11 @@ function formatOutcome(job: JobName, outcome: RunJobOutcome, ms: number): string
 
 /** Run a job, log one line with its outcome, and track it for graceful shutdown. */
 async function execute(job: JobName, trigger: JobTrigger): Promise<RunJobOutcome | null> {
-  const started = Date.now();
+  const startedAt = Date.now();
+  started.set(job, startedAt);
   const promise = runJob(job, trigger)
     .then((outcome) => {
-      log(formatOutcome(job, outcome, Date.now() - started));
+      log(formatOutcome(job, outcome, Date.now() - startedAt));
       return outcome;
     })
     .catch((err: unknown) => {
@@ -93,10 +104,39 @@ async function execute(job: JobName, trigger: JobTrigger): Promise<RunJobOutcome
     });
   inFlight.add(promise);
   try {
-    return await promise;
+    const outcome = await promise;
+    trackErrors(job, outcome);
+    return outcome;
   } finally {
     inFlight.delete(promise);
+    started.delete(job);
   }
+}
+
+function trackErrors(job: JobName, outcome: RunJobOutcome | null) {
+  const before = errorStreak.get(job) ?? 0;
+  const now = outcome && outcome.status !== "error" ? 0 : before + 1;
+  errorStreak.set(job, now);
+  const last = outcome?.message?.split("\n")[0] ?? "crashed";
+  if (now === ALERT_AFTER) void notify(`Ledo: ${job} is failing`, `${now} runs in a row failed. Last: ${last}`.slice(0, 300));
+  if (now === 0 && before >= ALERT_AFTER) void notify(`Ledo: ${job} recovered`, `Working again after ${before} failed runs.`);
+}
+
+/**
+ * A stuck job (hung connection, a page that never settles) blocks every later run of itself without crashing, so
+ * systemd never notices. Exit instead: systemd restarts the worker, the dead connections free the job locks, and
+ * leads locked by the stuck run expire after LOCK_TTL.
+ */
+function startWatchdog() {
+  setInterval(async () => {
+    for (const [job, at] of started) {
+      const minutes = Math.round((Date.now() - at) / 60_000);
+      if (Date.now() - at < JOB_MAX_MS || shuttingDown) continue;
+      log(`[${job}] stuck for ${minutes} min, exiting so systemd restarts the worker`);
+      await notify("Ledo worker restarted itself", `${job} was stuck for ${minutes} min.`);
+      process.exit(1);
+    }
+  }, 60_000).unref();
 }
 
 function printSchedule(jobs: JobName[], timezone: string) {
@@ -200,6 +240,7 @@ async function startScheduler() {
   }
 
   printSchedule(jobs, timezone);
+  startWatchdog();
   reloadTimer = setInterval(() => void reloadSchedules(jobs), RELOAD_MS);
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
@@ -223,6 +264,11 @@ function main() {
 }
 
 process.on("unhandledRejection", (err) => log(`unhandled rejection: ${err instanceof Error ? err.stack : String(err)}`));
+// State after an uncaught exception can't be trusted: alert, exit, let systemd start a clean worker.
+process.on("uncaughtException", (err) => {
+  log(`uncaught exception: ${err.stack ?? err.message}`);
+  void notify("Ledo worker crashed", err.message.slice(0, 300)).finally(() => process.exit(1));
+});
 
 try {
   main();

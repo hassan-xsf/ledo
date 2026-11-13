@@ -51,6 +51,7 @@ export const JOB_NAMES = [
   "social-draft",
   "retry-failed",
   "inbox",
+  "watch",
 ] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 

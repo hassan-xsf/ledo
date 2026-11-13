@@ -10,6 +10,7 @@ import { runSocialEnrichJob } from "@/lib/social/enrich";
 import { runSocialQualifyJob } from "@/lib/social/qualify";
 import type { JobName, JobOptions, JobResult } from "@/lib/types";
 import { retryFailedLeads } from "./leads";
+import { runWatchJob } from "./watch";
 
 export interface JobDefinition {
   name: JobName;
@@ -104,6 +105,14 @@ export const JOBS: Record<JobName, JobDefinition> = {
     description: "Read every outreach Gmail (MAILBOXES) over IMAP: replies move leads to replied, bounces drop the address.",
     schedule: "*/10 * * * *",
     run: runInboxJob,
+  },
+  watch: {
+    name: "watch",
+    label: "Watch",
+    description: "Alert (hNotis) when outreach quietly stops sending, and send the daily summary at 19:00 Chicago.",
+    // Off the :00/:05 minutes, where most jobs start.
+    schedule: "7-59/15 * * * *",
+    run: runWatchJob,
   },
 };
 

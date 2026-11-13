@@ -6,7 +6,9 @@ import { credential } from "./config";
  */
 export async function notify(title: string, message: string): Promise<void> {
   try {
-    const password = await credential("HNOTIS_PASSWORD");
+    // The DB lookup gets 3 s: alerts about a hung DB must still go out (env is the fallback).
+    const fromDb = await Promise.race([credential("HNOTIS_PASSWORD"), new Promise<string>((r) => setTimeout(() => r(""), 3_000).unref())]).catch(() => "");
+    const password = fromDb || process.env.HNOTIS_PASSWORD?.trim() || "";
     if (!password) return;
     await fetch("https://noti.ihassn.com/api/noti/hit", {
       method: "POST",

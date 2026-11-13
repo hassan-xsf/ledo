@@ -73,6 +73,7 @@ Each job takes a Postgres advisory lock, so the same job never runs twice at onc
 | `build`      | `*/5 * * * *`    | Phase 2: send qualified leads to the website builder.               |
 | `build-poll` | `*/2 * * * *`    | Phase 2: check pending builds for their demo URL.                   |
 | `outreach`   | `*/5 * * * *`    | Phase 3: submit the contact form, or fall back to email. 2 leads at once. |
+| `watch`      | `7-59/15 * * * *` | Alerts when outreach quietly stops; daily summary at 19:00 Chicago. |
 | `retry-failed` | `20 * * * *`   | Put failed leads back on their stage after 1, 2, 4, then every 7 days. |
 
 Schedules are defined in `src/lib/pipeline/registry.ts`. You can switch individual jobs off from the dashboard's Settings page (`jobsEnabled`). Scheduled runs respect that switch; manual runs ignore it.
@@ -409,6 +410,22 @@ Settings → AI has switches for both uses, the tone, and extra instructions for
 - **One lead per domain**, and the same job never runs twice at once (advisory locks).
 
 ---
+
+## Production safety nets
+
+| What | Where | Catches |
+| --- | --- | --- |
+| Watchdog | `worker/index.ts` | A job running over `WORKER_JOB_MAX_MINUTES` (30): hNotis alert, worker exits, systemd restarts it. |
+| Error streaks | `worker/index.ts` | A job failing 3 runs in a row: alert, and again when it recovers. |
+| Crash | `worker/index.ts` | Uncaught exception: alert and exit (systemd `Restart=always`). |
+| Separate lock pool | `src/db/index.ts` | Job locks hold their own connections, so many jobs at once can't starve queries. |
+| Query timeouts | `src/db/index.ts` | `statement_timeout` / `idle_in_transaction_session_timeout` 2 min. |
+| `watch` job | `src/lib/pipeline/watch.ts` | Nothing sent for 90 min during 11-17 Chicago with leads due; daily summary at 19:00 Chicago. |
+| Uptime | `.github/workflows/uptime.yml` | Every 15 min from GitHub: `/api/health` not 200 (VM down, DB down, worker idle 15 min). Secret `HNOTIS_PASSWORD`. |
+| Safe deploy | `scripts/deploy.sh` | Pull, install, `npm run check`, build, migrate; restarts only if all pass, then checks health. |
+| Backups | `scripts/backup.sh` (VM crontab 03:15) | Nightly `pg_dump` to `~/backups`, 14 days kept; old screenshots pruned. Alerts if the dump fails. |
+
+Deploy: `ssh -i <key> ubuntu@84.13.154.42 'bash ~/ledo/scripts/deploy.sh'`. Restore: `gunzip -c ~/backups/ledo-<date>.sql.gz | psql "$DATABASE_URL"`.
 
 ## Deployment
 
