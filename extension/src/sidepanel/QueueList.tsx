@@ -4,9 +4,10 @@ import { call } from "../api";
 import { IN_PROGRESS, type LeadCard } from "../types";
 import { Avatar, ErrorBox, IconButton, PlatformIcon, Skeleton, StagePill, cx, fmtFollowers, inputCls, leadPlatform } from "./ui";
 
-export function QueueList({ tab, onOpen }: { tab: "ready" | "mine"; onOpen: (l: LeadCard) => void }) {
+export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; onOpen: (l: LeadCard) => void }) {
   const [q, setQ] = useState("");
   const [items, setItems] = useState<LeadCard[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
 
@@ -14,8 +15,8 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine"; onOpen: (l: 
     let stale = false;
     const t = window.setTimeout(async () => {
       try {
-        const r = await call<{ items: LeadCard[] }>(`/api/ext/queue?tab=${tab}&q=${encodeURIComponent(q.trim())}`);
-        if (!stale) (setItems(r.items), setError(null));
+        const r = await call<{ items: LeadCard[]; note?: string }>(`/api/ext/queue?tab=${tab}&q=${encodeURIComponent(q.trim())}`);
+        if (!stale) (setItems(r.items), setNote(r.note ?? null), setError(null));
       } catch (e) {
         if (!stale) setError((e as Error).message);
       }
@@ -61,7 +62,14 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine"; onOpen: (l: 
         <div className="flex animate-fade-in flex-col items-center py-14 text-center">
           <Inbox className="h-6 w-6 text-subtle" />
           <p className="mt-3 text-[13px] text-muted">
-            {q ? "No matches." : tab === "ready" ? "Nothing waiting. Every demo has been sent." : "You haven't recreated anything yet."}
+            {note ??
+              (q
+                ? "No matches."
+                : tab === "ready"
+                  ? "Nothing waiting. Every demo has been sent."
+                  : tab === "forms"
+                    ? "No contact forms waiting for a person."
+                    : "You haven't recreated anything yet.")}
           </p>
         </div>
       ) : (

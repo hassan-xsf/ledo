@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  // Playwright and the mailer are server-only and must not be bundled.
-  serverExternalPackages: ["playwright", "playwright-core", "nodemailer", "postgres"],
+  // Playwright, the mailer and IMAP client are server-only and must not be bundled.
+  serverExternalPackages: ["playwright", "playwright-core", "nodemailer", "imapflow", "postgres"],
 };
 
 export default nextConfig;

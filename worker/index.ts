@@ -2,6 +2,7 @@ import "@/lib/load-env";
 import cron, { type ScheduledTask } from "node-cron";
 import { db } from "@/db";
 import { env } from "@/lib/env";
+import { stopOutreach } from "@/lib/outreach";
 import { closeBrowser } from "@/lib/outreach/form";
 import { JOBS, effectiveSchedule, scheduleEnvKey } from "@/lib/pipeline/registry";
 import { runJob, type JobTrigger, type RunJobOutcome } from "@/lib/pipeline/run-job";
@@ -131,6 +132,8 @@ async function shutdown(signal: string) {
   log(`${signal} received, stopping schedules`);
   clearInterval(reloadTimer);
   await Promise.all([...tasks.values()].map((t) => t.task.stop()));
+  // Outreach waits minutes between sends; make it stop after the lead in hand so the run finishes before we exit.
+  stopOutreach();
 
   if (inFlight.size) {
     const timeoutMs = Number(process.env.WORKER_SHUTDOWN_TIMEOUT_MS) || 120_000;

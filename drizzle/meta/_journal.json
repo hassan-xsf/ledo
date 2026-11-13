@@ -15,6 +15,13 @@
       "when": 1793301188162,
       "tag": "0001_social_leads",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794560504061,
+      "tag": "0002_lead_handoff",
+      "breakpoints": true
     }
   ]
 }

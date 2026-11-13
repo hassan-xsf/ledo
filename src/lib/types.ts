@@ -5,6 +5,8 @@
  *        │                                                                                    │
  *        └─▶ disqualified (no email and no form)                     replied / won / lost ◀───┘
  *
+ * demo_ready ─▶ handoff when the bot can't send the form (captcha, or it kept failing); a person
+ * finishes it in the extension, which moves it to contacted.
  * Any stage can end in `failed` (retries exhausted; see lead.failedStage).
  * `paused` and `suppressed` are set by a person or by the suppression list.
  */
@@ -14,6 +16,7 @@ export const LEAD_STATUSES = [
   "disqualified",
   "building",
   "demo_ready",
+  "handoff",
   "contacted",
   "replied",
   "won",
@@ -30,7 +33,8 @@ export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 export const CONTACT_METHODS = ["form", "email"] as const;
 export type ContactMethod = (typeof CONTACT_METHODS)[number];
 
-export const OUTREACH_STATUSES = ["sent", "failed", "skipped"] as const;
+/** "queued": an email held back (daily cap / auto-email off) after the form went out; sent by a later outreach run. */
+export const OUTREACH_STATUSES = ["sent", "failed", "skipped", "queued"] as const;
 export type OutreachStatus = (typeof OUTREACH_STATUSES)[number];
 
 /** Every scheduled job. Keys of JOBS in src/lib/pipeline/registry.ts. */
@@ -45,6 +49,8 @@ export const JOB_NAMES = [
   "social-qualify",
   "social-build",
   "social-draft",
+  "retry-failed",
+  "inbox",
 ] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 

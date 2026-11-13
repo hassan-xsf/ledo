@@ -14,7 +14,8 @@ const schema = z.object({
   ADMIN_PASSWORD: z.string().default(""),
 
   GOOGLE_PLACES_API_KEY: z.string().default(""),
-  SCRAPER_USER_AGENT: z.string().default("Mozilla/5.0 (compatible; LedoBot/1.0; +https://kyne.dev)"),
+  // A bot UA gets sockets dropped or 520s from many small-business hosts; a browser UA gets the page.
+  SCRAPER_USER_AGENT: z.string().default("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"),
   SCRAPER_TIMEOUT_MS: z.coerce.number().default(15000),
   SCRAPER_MAX_PAGES: z.coerce.number().default(6),
 
@@ -33,6 +34,12 @@ const schema = z.object({
   SMTP_PASS: z.string().default(""),
   MAIL_FROM: z.string().default("Hassan from Kyne.dev <hello@kyne.dev>"),
   PLAYWRIGHT_HEADLESS: bool(true),
+  /** Outreach mailbox (the Reply-To address), read by the inbox job for replies and bounces. */
+  IMAP_HOST: z.string().default(""),
+  IMAP_PORT: z.coerce.number().default(993),
+  IMAP_SECURE: bool(true),
+  IMAP_USER: z.string().default(""),
+  IMAP_PASS: z.string().default(""),
 
   AI_MOCK: bool(true),
   /** TheFreeLLM worker: POST {AI_ENDPOINT} { query, system, max_tokens, temperature }. Used instead of AI_BASE_URL when set. */

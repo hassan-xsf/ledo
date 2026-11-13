@@ -96,6 +96,9 @@ export const leads = pgTable(
     // Phase 3: outreach
     contactMethod: text("contact_method").$type<ContactMethod>(),
     contactedAt: timestamp("contacted_at", { withTimezone: true }),
+    /** Who is finishing a handoff lead's form in the extension, so two people don't send it twice. */
+    claimedBy: text("claimed_by"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
 
     // Job bookkeeping
     attempts: integer("attempts").notNull().default(0),
@@ -153,6 +156,8 @@ export const outreachMessages = pgTable(
     providerMessageId: text("provider_message_id"),
     /** Path to the post-submit screenshot for form submissions. */
     screenshotPath: text("screenshot_path"),
+    /** The person who sent it by hand (extension); null for the bot. */
+    sentBy: text("sent_by"),
     error: text("error"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

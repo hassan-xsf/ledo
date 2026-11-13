@@ -59,7 +59,7 @@ Thanks,
     /** Leads handled per job run. */
     scrapeBatch: 10,
     buildBatch: 5,
-    outreachBatch: 5,
+    outreachBatch: 12,
     /** Prefer the contact form over email when both exist. */
     preferForm: true,
     /** Let the scheduled outreach job submit contact forms / send emails on its own. Off = only a person's Send does. */
@@ -110,6 +110,8 @@ Thanks,
   jobsEnabled: Object.fromEntries(JOB_NAMES.map((j) => [j, true])) as Record<JobName, boolean>,
   /** Cron expression per job; empty = the registry default. The worker reloads these every minute. */
   schedules: {} as Partial<Record<JobName, string>>,
+  /** Inbox job cursor: last INBOX UID read, valid while the mailbox's UIDVALIDITY matches. */
+  inbox: { uidValidity: "", lastUid: 0 },
 
   /** Qualification and pacing for Instagram / Facebook leads. */
   social: {

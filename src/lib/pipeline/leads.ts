@@ -1,11 +1,11 @@
 import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { leadEvents, leads, suppressions, type Lead } from "@/db/schema";
-import type { LeadStatus, PipelineStage } from "@/lib/types";
+import type { JobOptions, JobResult, LeadStatus, PipelineStage } from "@/lib/types";
 
 /** A lock older than this is treated as abandoned (crashed worker). */
 export const LOCK_TTL_MINUTES = 15;
-/** Attempts per stage before a lead is marked failed. */
+/** Attempts per stage before a lead is marked failed (retryFailedLeads brings it back later). */
 export const MAX_ATTEMPTS = 3;
 
 /** Record a timeline event without changing status. */
@@ -42,7 +42,7 @@ export async function transitionLead(
         status: to,
         failedStage: to === "failed" ? opts.stage : null,
         attempts: 0,
-        lastError: to === "failed" ? (opts.patch?.lastError ?? opts.message) : null,
+        lastError: to === "failed" || to === "handoff" ? (opts.patch?.lastError ?? opts.message) : null,
         nextAttemptAt: null,
         lockedAt: null,
       })
@@ -91,6 +91,40 @@ export async function recordFailure(
     .where(eq(leads.id, lead.id));
   await logEvent(lead.id, stage, "error", `Attempt ${attempts} failed, retrying in ${delayMin}m: ${message}`);
   return false;
+}
+
+/** Status a failed lead goes back to so its stage runs again. */
+const RETRY_FROM: Record<PipelineStage, LeadStatus> = {
+  discovery: "discovered",
+  scrape: "discovered",
+  build: "qualified",
+  outreach: "demo_ready",
+  manual: "demo_ready",
+};
+
+/**
+ * Failed is never final: put failed leads back on their stage after a cool-off of 1, 2, 4, then 7 days
+ * (doubling per earlier retry, counted from the timeline). Outreach leads without a demo go back to build.
+ */
+export async function retryFailedLeads(opts: JobOptions = {}): Promise<JobResult> {
+  const retries = sql`(select count(*) from ${leadEvents} e where e.lead_id = ${leads.id} and e.from_status = 'failed')`;
+  const due = await db
+    .select()
+    .from(leads)
+    .where(
+      and(
+        eq(leads.status, "failed"),
+        opts.leadId ? eq(leads.id, opts.leadId) : sql`${leads.updatedAt} < now() - least(7, power(2, ${retries})) * interval '1 day'`,
+      ),
+    )
+    .orderBy(leads.updatedAt)
+    .limit(opts.limit ?? 200);
+  for (const lead of due) {
+    const stage = lead.failedStage ?? "scrape";
+    const to = RETRY_FROM[stage] === "demo_ready" && !lead.demoUrl ? "qualified" : RETRY_FROM[stage];
+    await transitionLead(lead, to, { stage, message: `Retrying after failure: ${lead.lastError ?? "unknown"}` });
+  }
+  return { processed: due.length, succeeded: due.length, failed: 0, message: due.length ? undefined : "No failed leads due for a retry" };
 }
 
 /** Release a lock without changing anything else (e.g. nothing to do yet). */

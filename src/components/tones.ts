@@ -32,6 +32,7 @@ export const LEAD_STATUS_META: Record<LeadStatus, { label: string; tone: Tone; h
   disqualified: { label: "Disqualified", tone: "neutral", hint: "No email and no usable contact form" },
   building: { label: "Building", tone: "amber", hint: "Demo site requested from the builder" },
   demo_ready: { label: "Demo ready", tone: "teal", hint: "Demo is live, waiting for outreach" },
+  handoff: { label: "Needs a person", tone: "amber", hint: "The bot can't send the contact form (captcha or failures); finish it in the extension's Forms tab" },
   contacted: { label: "Contacted", tone: "indigo", hint: "Pitch sent by form or email" },
   replied: { label: "Replied", tone: "violet", hint: "The business replied" },
   won: { label: "Won", tone: "green", hint: "Converted to a client" },
@@ -53,6 +54,7 @@ export const OUTREACH_STATUS_TONE: Record<OutreachStatus, Tone> = {
   sent: "green",
   failed: "red",
   skipped: "neutral",
+  queued: "amber",
 };
 
 export const SOCIAL_STATUS_TONE: Record<SocialStatus, Tone> = {

@@ -21,8 +21,10 @@ export const BUILD_TIMEOUT_MINUTES = 60;
 /** How long to wait between status polls of a pending build. */
 const POLL_RETRY_MINUTES = 2;
 const POLL_BATCH = 20;
-/** The builder's AI router has no free quota left (every provider failed). */
-const AI_OUTAGE = /all providers unavailable/i;
+/** The builder (or its AI router) is down, overloaded or out of quota: every lead would fail the same way. */
+const BUILDER_DOWN = /all providers unavailable|AI HTTP (429|5\d\d)|Builder API (unreachable|429|5\d\d)/i;
+/** One slow build; the lead itself may be fine. */
+const BUILD_TIMEOUT = /Builder API timed out/i;
 
 const empty = (message: string): JobResult => ({ processed: 0, succeeded: 0, failed: 0, message });
 
@@ -45,10 +47,18 @@ export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
       result.succeeded++;
     } catch (err) {
       result.failed++;
-      if (AI_OUTAGE.test(err instanceof Error ? err.message : String(err))) {
-        // Out of AI quota hits every lead the same: wait an hour, don't use up their attempts.
+      const message = err instanceof Error ? err.message : String(err);
+      // Temporary trouble isn't the lead's fault: retry later without using up its attempts, so it never gives up on it.
+      if (BUILDER_DOWN.test(message)) {
         for (const l of batch.slice(i)) await releaseLead(l.id, 60);
-        return { ...result, message: "AI providers out of quota; builds paused for an hour" };
+        await logEvent(lead.id, "build", "retry", `Builder unavailable, retrying in 60m: ${message}`);
+        return { ...result, message: `Builder unavailable; builds paused for an hour (${message.slice(0, 120)})` };
+      }
+      if (BUILD_TIMEOUT.test(message)) {
+        // ponytail: a lead that always times out retries hourly forever; cap it if that ever shows up in the logs.
+        await releaseLead(lead.id, 60);
+        await logEvent(lead.id, "build", "retry", `Build timed out, retrying in 60m: ${message}`);
+        continue;
       }
       await recordFailure(lead, "build", err);
     }

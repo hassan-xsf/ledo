@@ -1,6 +1,7 @@
 import { runDiscoveryJob } from "@/lib/discovery";
 import { runScrapeJob } from "@/lib/scraper";
 import { runBuildJob, runBuildPollJob } from "@/lib/builder";
+import { runInboxJob } from "@/lib/inbox";
 import { runOutreachJob } from "@/lib/outreach";
 import { runSocialBuildJob } from "@/lib/social/build";
 import { runSocialDiscoverJob } from "@/lib/social/discover";
@@ -8,6 +9,7 @@ import { runSocialDraftJob } from "@/lib/social/draft";
 import { runSocialEnrichJob } from "@/lib/social/enrich";
 import { runSocialQualifyJob } from "@/lib/social/qualify";
 import type { JobName, JobOptions, JobResult } from "@/lib/types";
+import { retryFailedLeads } from "./leads";
 
 export interface JobDefinition {
   name: JobName;
@@ -51,7 +53,7 @@ export const JOBS: Record<JobName, JobDefinition> = {
     name: "outreach",
     label: "Outreach",
     description: "Phase 3: submit the contact form, or fall back to email.",
-    schedule: "*/15 * * * *",
+    schedule: "*/5 * * * *",
     run: runOutreachJob,
   },
   "social-discover": {
@@ -88,6 +90,20 @@ export const JOBS: Record<JobName, JobDefinition> = {
     description: "Pick the channel (WhatsApp, Messenger, DM) and write the message for the intern queue.",
     schedule: "*/5 * * * *",
     run: runSocialDraftJob,
+  },
+  "retry-failed": {
+    name: "retry-failed",
+    label: "Retry failed",
+    description: "Put failed leads back on their stage after a cool-off (1, 2, 4, then every 7 days). Failed is never final.",
+    schedule: "20 * * * *",
+    run: retryFailedLeads,
+  },
+  inbox: {
+    name: "inbox",
+    label: "Inbox",
+    description: "Read the outreach mailbox over IMAP: replies move leads to replied, bounces drop the address.",
+    schedule: "*/10 * * * *",
+    run: runInboxJob,
   },
 };
 

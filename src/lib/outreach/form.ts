@@ -1,7 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { load } from "cheerio";
 import { chromium, type Browser, type Locator, type Page, type Response } from "playwright";
 import { env } from "@/lib/env";
+import { detectContactForms, pickBestForm } from "@/lib/scraper/forms";
 import type { ContactForm, ContactFormField, ContactFormFieldRole } from "@/lib/types";
 
 /** What we type into the lead's contact form. */
@@ -15,6 +17,8 @@ export interface FormValues {
   website: string;
   subject: string;
   message: string;
+  /** The lead's own ZIP, for required ZIP fields (often checked against the service area). */
+  zip?: string;
 }
 
 export interface SubmitOptions {
@@ -36,14 +40,18 @@ export interface SubmitResult {
   screenshotPath?: string;
   /** The success text / signal we saw. */
   confirmationText?: string;
+  /** The saved form wasn't on the page; this one was found on the rendered page instead. Save it on the lead. */
+  repairedForm?: ContactForm;
 }
 
 const SCREENSHOT_DIR = "screenshots";
 const SUCCESS_TEXT = /(thank(s| you)|received|we('|’)?ll be in touch|we will (be in touch|get back|contact)|get back to you|message (has been |was )?sent|successfully|success|submitted)/gi;
-const ERROR_TEXT = /(this field is required|is required|required field|please (enter|fill|provide|complete|select|correct)|invalid|is not valid|there (was|is) (a problem|an error)|error (occurred|sending)|failed to send|could not be sent)/gi;
+const ERROR_TEXT = /(this field is required|is required|required field|please (enter|fill|provide|complete|select|correct)|enter a (valid|\d+-digit)|invalid|is not valid|there (was|is) (a problem|an error)|error (occurred|sending)|failed to send|could not be sent)/gi;
 const SUCCESS_URL = /(thank|success|confirm|submitted|sent|received)/i;
 const CAPTCHA_WIDGET =
-  '.g-recaptcha:not([data-size="invisible"]), .h-captcha, .cf-turnstile, iframe[src*="recaptcha/api2/anchor"]:not([src*="size=invisible"]), iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"]';
+  '.g-recaptcha:not([data-size="invisible"]), .h-captcha, .cf-turnstile, iframe[src*="recaptcha"][src*="/anchor"]:not([src*="size=invisible"]), iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"]';
+// Wix shows a "Verification: please confirm you're human" modal only after submit.
+const HUMAN_CHECK = /confirm (that )?you('|’)?re (a )?human|verify (that )?you('|’)?re (a )?human|i('|’)?m not a robot/i;
 const CAPTCHA_CHALLENGE = 'iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha.com"][src*="challenge"], iframe[title*="challenge" i]';
 
 // ── Browser lifecycle ───────────────────────────────────────────────────────
@@ -84,6 +92,22 @@ export async function submitContactForm(
   opts: SubmitOptions = {},
 ): Promise<SubmitResult> {
   if (form.hasCaptcha) return { ok: false, reason: "captcha" };
+  const first = await attempt(form, values, opts);
+  if (first.ok || first.reason !== "validation" || !PHONE_REJECTED.test(first.confirmationText ?? "")) return first;
+  // US forms reject a non-US number: send a placeholder and put the real number in the message.
+  const retry = await attempt(form, {
+    ...values,
+    phone: PLACEHOLDER_PHONE,
+    message: `${values.message}\n\nThe phone number above is a placeholder. You can reach me on ${values.phone}.`,
+  }, opts);
+  return retry.ok ? { ...retry, confirmationText: `${retry.confirmationText ?? ""} (placeholder phone)`.trim() } : retry;
+}
+
+const PHONE_REJECTED = /phone|digit|area code|mobile|\btel\b/i;
+// ponytail: obviously fake but passes 10-digit NANP checks (area code can't start with 0/1).
+const PLACEHOLDER_PHONE = "2222222222";
+
+async function attempt(form: ContactForm, values: FormValues, opts: SubmitOptions): Promise<SubmitResult> {
   const dryRun = opts.dryRun ?? env.OUTREACH_DRY_RUN;
 
   const browser = await getBrowser();
@@ -126,18 +150,46 @@ async function fillAndSubmit(
   await page.goto(form.pageUrl, { waitUntil: "domcontentloaded", timeout: opts.timeoutMs ?? 30_000 });
   await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
 
-  const formEl = await locateForm(page, form);
-  if (!formEl) return { ok: false, reason: "form_not_found" };
-  await formEl.scrollIntoViewIfNeeded().catch(() => {});
+  if (await page.locator('meta[name="generator" i][content*="wix.com" i]').count().catch(() => 0)) {
+    return { ok: false, reason: "captcha", confirmationText: "Wix form (asks for human verification after submit)" };
+  }
 
+  let formEl = await locateForm(page, form);
+  let repairedForm: ContactForm | undefined;
+  if (!formEl) {
+    // The site changed, or the form only exists after JS ran: detect it again on the rendered page.
+    const fresh = pickBestForm(detectContactForms(load(await page.content()), page.url()));
+    formEl = fresh && (await locateForm(page, fresh));
+    if (!fresh || !formEl) return { ok: false, reason: "form_not_found" };
+    form = repairedForm = fresh;
+    if (fresh.hasCaptcha) return { ok: false, reason: "captcha", repairedForm };
+  }
+  await formEl.scrollIntoViewIfNeeded().catch(() => {});
+  const result = await fillAndSubmitForm(page, formEl, form, values, dryRun, dialogs, opts);
+  return repairedForm ? { ...result, repairedForm } : result;
+}
+
+async function fillAndSubmitForm(
+  page: Page,
+  formEl: Locator,
+  form: ContactForm,
+  values: FormValues,
+  dryRun: boolean,
+  dialogs: string[],
+  opts: SubmitOptions,
+): Promise<SubmitResult> {
   if (await hasVisibleCaptcha(formEl)) return { ok: false, reason: "captcha" };
+  // Webflow's built-in Turnstile is invisible but silently drops headless submits.
+  if (await formEl.evaluate((f) => f.hasAttribute("data-turnstile-sitekey")).catch(() => false)) {
+    return { ok: false, reason: "captcha", confirmationText: "Webflow Turnstile" };
+  }
 
   const filled = (await fillKnownFields(page, formEl, form.fields, values)) + (await fillMissingRequired(formEl, values));
   if (filled === 0) return { ok: false, reason: "no_fields_filled" };
 
   if (dryRun) return { ok: true, reason: "dry_run", confirmationText: `Filled ${filled} field(s); not submitted (dry run)` };
 
-  return submitAndConfirm(page, formEl, form, dialogs, opts.confirmTimeoutMs ?? 15_000);
+  return submitAndConfirm(page, formEl, form, values, dialogs, opts.confirmTimeoutMs ?? 15_000);
 }
 
 // ── Locating ────────────────────────────────────────────────────────────────
@@ -154,12 +206,29 @@ async function firstVisible(locator: Locator): Promise<Locator | null> {
 /** The form by its scraped selector, else the visible form containing a textarea. */
 async function locateForm(page: Page, form: ContactForm): Promise<Locator | null> {
   const candidates = [form.selector, "form:has(textarea)", "form:has(input[type=email])"].filter(Boolean);
-  for (const selector of candidates) {
-    const found = await firstVisible(page.locator(selector)).catch(() => null);
-    if (found) return found;
+  const find = async () => {
+    for (const selector of candidates) {
+      const found = await firstVisible(page.locator(selector)).catch(() => null);
+      if (found) return found;
+    }
+    return null;
+  };
+  const found = await find();
+  if (found) return found;
+  // Popup forms (Elementor etc.) only appear once a "Get a quote" button opens them.
+  const ctas = page.locator('button, [role=button], a[href^="#"], a[href=""], a:not([href])').filter({ hasText: POPUP_CTA });
+  for (let i = 0; i < Math.min(await ctas.count().catch(() => 0), 6); i++) {
+    const cta = ctas.nth(i);
+    if (!(await cta.isVisible().catch(() => false))) continue;
+    await cta.click({ timeout: 3_000 }).catch(() => cta.dispatchEvent("click").catch(() => {}));
+    await page.waitForTimeout(1_500);
+    const opened = await find();
+    if (opened) return opened;
   }
   return null;
 }
+
+const POPUP_CTA = /quote|estimate|contact|get started|consultation|request|book/i;
 
 async function hasVisibleCaptcha(scope: Locator): Promise<boolean> {
   return (await firstVisible(scope.locator(CAPTCHA_WIDGET))) !== null;
@@ -182,21 +251,27 @@ interface FieldMeta {
 async function fillKnownFields(page: Page, formEl: Locator, fields: ContactFormField[], values: FormValues): Promise<number> {
   let filled = 0;
   for (const field of fields) {
+    // Scraped selectors are anchored to the scraped form's selector, which can point at a hidden duplicate
+    // (CF7 renders the same form twice with different action ids), so also look the field up by name in formEl.
+    const byName = field.name ? formEl.locator(`[name="${field.name.replace(/["\\]/g, "\\$&")}"]`) : null;
     const el = (await firstVisible(formEl.locator(field.selector)).catch(() => null)) ??
+      (byName && (await firstVisible(byName).catch(() => null))) ??
       (await firstVisible(page.locator(field.selector)).catch(() => null));
     if (!el) {
       // Styled consent boxes often hide the real input; anything else hidden is a honeypot.
-      if (field.role === "consent" && (await checkHidden(page.locator(field.selector).first()))) filled++;
+      if (field.role === "consent" && (await checkHidden((byName ?? formEl.locator(field.selector)).first()))) filled++;
       continue;
     }
-    const meta = await readMeta(el);
+    const meta = await readMeta(el).catch(() => null);
+    if (!meta) continue;
     const required = field.required || meta.required;
     // Optional fields the scraper couldn't identify are left alone.
     if (field.role === "unknown" && !required) continue;
     const role = field.role === "unknown"
       ? inferRole(`${field.label ?? ""} ${field.name ?? ""} ${meta.label} ${meta.name}`, meta)
       : field.role;
-    if (await fillElement(el, meta, role, values, required)) filled++;
+    // One odd control (a div behind a label, a detached node) shouldn't sink the whole form.
+    if (await fillElement(el, meta, role, values, required).catch(() => false)) filled++;
     await pause();
   }
   return filled;
@@ -216,13 +291,23 @@ async function fillMissingRequired(formEl: Locator, values: FormValues): Promise
   for (let i = 0; i < count; i++) {
     const el = required.nth(i);
     if (!(await el.isVisible().catch(() => false))) continue;
-    const meta = await readMeta(el);
+    const meta = await readMeta(el).catch(() => null);
+    if (!meta) continue;
+    if (!["input", "textarea", "select"].includes(meta.tag)) {
+      // aria-required group (fieldset of radio pills): pick the first option if none is chosen.
+      const options = el.locator("input[type=radio], input[type=checkbox]");
+      if ((await options.count()) && !(await el.locator("input:checked").count())) {
+        await checkChoice(options.first());
+        filled++;
+      }
+      continue;
+    }
     const isChoice = meta.type === "checkbox" || meta.type === "radio";
     if (!isChoice && meta.value.trim() !== "") continue;
     if (meta.type === "radio" && (await radioGroupChecked(el))) continue;
     if (meta.type === "checkbox" && (await el.isChecked().catch(() => false))) continue;
     const role = inferRole(`${meta.label} ${meta.name}`, meta);
-    if (await fillElement(el, meta, role, values, true)) filled++;
+    if (await fillElement(el, meta, role, values, true).catch(() => false)) filled++;
     await pause(80, 200);
   }
   return filled;
@@ -297,6 +382,8 @@ function fallbackValue(meta: FieldMeta, text: string, values: FormValues): strin
   if (meta.type === "number") return "1";
   if (meta.type === "date") return new Date().toISOString().slice(0, 10);
   if (meta.tag === "textarea") return values.message;
+  if (/zip|postal|postcode/.test(t) && values.zip) return values.zip;
+  if (/address|street|city/.test(t)) return "N/A";
   if (/hear|refer|source|find us/.test(t)) return "Online search";
   if (/service|interest|project|help/.test(t)) return "Website";
   if (/budget/.test(t)) return "N/A";
@@ -315,15 +402,16 @@ async function fillElement(
 
   if (meta.type === "checkbox") {
     if (role !== "consent" && !required) return false;
-    await el.check({ timeout: 3_000 }).catch(() => el.click({ timeout: 3_000 }));
+    await checkChoice(el);
     return true;
   }
   if (meta.type === "radio") {
     if (!required) return false;
-    await el.check({ timeout: 3_000 });
+    await checkChoice(el);
     return true;
   }
   if (meta.tag === "select") return selectSensibleOption(el);
+  if (meta.tag !== "input" && meta.tag !== "textarea") return false;
 
   const value = valueForRole(role, values) ?? (required ? fallbackValue(meta, `${meta.label} ${meta.name}`, values) : null);
   if (!value) return false;
@@ -338,6 +426,11 @@ async function fillElement(
   // Some sites reformat (phone masks); make sure something landed.
   if (!(await el.inputValue().catch(() => value))) await el.fill(value);
   return true;
+}
+
+/** Styled boxes or sticky headers can sit over the input and eat the click; a DOM click still toggles it. */
+async function checkChoice(el: Locator) {
+  if (!(await el.check({ timeout: 3_000 }).then(() => true, () => false))) await el.dispatchEvent("click");
 }
 
 const PLACEHOLDER_OPTION = /^(|-+.*|select.*|choose.*|please.*|pick.*|\.\.\.|none)$/i;
@@ -364,7 +457,11 @@ async function findSubmit(page: Page, formEl: Locator, form: ContactForm): Promi
   if (form.submitSelector) {
     const custom = (await firstVisible(formEl.locator(form.submitSelector)).catch(() => null)) ??
       (await firstVisible(page.locator(form.submitSelector)).catch(() => null));
-    if (custom) return custom;
+    // Builders (Webflow) often hand us the layout cell around the button; clicking its centre misses.
+    const isButton = custom && (await custom.evaluate((n) => n.matches("button, input, a, [role=button]")).catch(() => true));
+    if (custom && isButton) return custom;
+    const inner = custom && (await firstVisible(custom.locator("button, input[type=submit], [role=button], a")));
+    if (inner) return inner;
   }
   return (
     (await firstVisible(formEl.locator("button[type=submit], input[type=submit]"))) ??
@@ -393,6 +490,7 @@ async function submitAndConfirm(
   page: Page,
   formEl: Locator,
   form: ContactForm,
+  values: FormValues,
   dialogs: string[],
   confirmTimeoutMs: number,
 ): Promise<SubmitResult> {
@@ -401,33 +499,64 @@ async function submitAndConfirm(
   const beforeText = await bodyText(page);
   const beforeSuccess = countMatches(beforeText, SUCCESS_TEXT);
   const beforeErrors = countMatches(beforeText, ERROR_TEXT);
+  // Some builders (Wix) only pop a captcha dialog after submit.
+  const captchaBefore = (await firstVisible(page.locator(CAPTCHA_WIDGET)).catch(() => null)) !== null;
 
   const dialogsBefore = dialogs.length;
+  const carries = (r: Response) => {
+    const body = r.request().postData() ?? "";
+    return body.includes(values.email) || body.includes(encodeURIComponent(values.email));
+  };
   const posts: Response[] = [];
   page.on("response", (res) => {
     const req = res.request();
     if (req.method() === "POST" && ["document", "xhr", "fetch"].includes(req.resourceType())) posts.push(res);
   });
+  // "Email app will open" forms have no backend: submit just navigates to mailto:.
+  let mailto = null as string | null;
+  page.on("request", (req) => {
+    if (req.url().startsWith("mailto:")) mailto ??= decodeURIComponent(req.url().slice(7).split("?")[0]);
+  });
 
   await pause(400, 900);
   if (button) {
-    await button.click({ timeout: 5_000 });
+    // A sticky header over the button times the real click out; a DOM click still submits.
+    await button.click({ timeout: 5_000 }).catch(() => button.dispatchEvent("click"));
   } else {
     await formEl.evaluate((f) => (f as HTMLFormElement).requestSubmit?.(), undefined, { timeout: 3_000 });
   }
 
+  await pause(300, 500);
+  if (mailto) return { ok: false, reason: "mailto_form", confirmationText: mailto };
+
   // HTML5 validation blocked the submit before any request was made.
+  // Names of the fields that failed, e.g. "phone (tel)", so a rejected phone can be retried.
   const invalid = await formEl
-    .evaluate((f) => (f instanceof HTMLFormElement ? !f.noValidate && !f.checkValidity() : false), undefined, { timeout: 1_000 })
-    .catch(() => false);
-  if (invalid && posts.length === 0) {
+    .evaluate((f) => {
+      if (!(f instanceof HTMLFormElement) || f.noValidate || f.checkValidity()) return null;
+      return Array.from(f.elements)
+        .filter((e) => e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement)
+        .filter((e) => !(e as HTMLInputElement).checkValidity())
+        .map((e) => `${(e as HTMLInputElement).name || e.id} (${(e as HTMLInputElement).type})`)
+        .join(", ");
+    }, undefined, { timeout: 1_000 })
+    .catch(() => null);
+  if (invalid !== null && posts.length === 0) {
     await pause(500, 800);
-    if (posts.length === 0) return { ok: false, reason: "validation", confirmationText: "Browser validation blocked submit" };
+    if (posts.length === 0) return { ok: false, reason: "validation", confirmationText: `Browser validation blocked submit: ${invalid}` };
   }
 
   const deadline = Date.now() + confirmTimeoutMs;
+  const nudgeAt = Date.now() + 3_000;
+  let nudged = false;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 500));
+
+    // The click went nowhere (overlay ate it, JS button not wired to the form): submit the form directly, once.
+    if (!nudged && posts.length === 0 && Date.now() > nudgeAt && (await formEl.isVisible().catch(() => false))) {
+      nudged = true;
+      await formEl.evaluate((f) => (f as HTMLFormElement).requestSubmit?.(), undefined, { timeout: 2_000 }).catch(() => {});
+    }
 
     const dialog = dialogs.slice(dialogsBefore).find((d) => d.length > 0);
     if (dialog) {
@@ -435,7 +564,9 @@ async function submitAndConfirm(
       return { ok: success, reason: success ? undefined : "validation", confirmationText: `Dialog: ${dialog.slice(0, 200)}` };
     }
 
+    if (mailto) return { ok: false, reason: "mailto_form", confirmationText: mailto };
     if (await firstVisible(page.locator(CAPTCHA_CHALLENGE)).catch(() => null)) return { ok: false, reason: "captcha" };
+    if (!captchaBefore && (await firstVisible(page.locator(CAPTCHA_WIDGET)).catch(() => null))) return { ok: false, reason: "captcha" };
 
     const url = page.url();
     if (url !== beforeUrl && SUCCESS_URL.test(new URL(url).pathname + new URL(url).search)) {
@@ -443,6 +574,7 @@ async function submitAndConfirm(
     }
 
     const text = await bodyText(page);
+    if (!HUMAN_CHECK.test(beforeText) && HUMAN_CHECK.test(text)) return { ok: false, reason: "captcha", confirmationText: "Human verification after submit" };
     if (countMatches(text, SUCCESS_TEXT) > beforeSuccess) {
       return { ok: true, confirmationText: newSnippet(beforeText, text, SUCCESS_TEXT) ?? "Success message shown" };
     }
@@ -450,7 +582,8 @@ async function submitAndConfirm(
       return { ok: false, reason: "validation", confirmationText: newSnippet(beforeText, text, ERROR_TEXT) };
     }
 
-    const failedPost = posts.find((r) => r.status() >= 400);
+    // Only a POST carrying our data counts: unrelated plugin calls (admin-ajax) fail all the time.
+    const failedPost = posts.find((r) => r.status() >= 400 && carries(r));
     if (failedPost) return { ok: false, reason: `http_${failedPost.status()}`, confirmationText: failedPost.url() };
 
     const formGone = !(await formEl.isVisible().catch(() => false));
@@ -462,7 +595,7 @@ async function submitAndConfirm(
 
   // No visible signal. A 2xx to the form's own action is still good evidence.
   const action = form.action ? safeUrl(form.action, form.pageUrl) : null;
-  const okPost = posts.find((r) => r.status() >= 200 && r.status() < 300 && (!action || sameEndpoint(r.url(), action)));
+  const okPost = posts.find((r) => r.status() >= 200 && r.status() < 300 && (!action || sameEndpoint(r.url(), action) || carries(r)));
   if (okPost) return { ok: true, confirmationText: `HTTP ${okPost.status()} from ${okPost.url()}` };
   return { ok: false, reason: posts.length ? "no_confirmation" : "no_request_sent" };
 }

@@ -1,11 +1,11 @@
 import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { leads, socialLeads, type Lead, type SocialLead } from "@/db/schema";
+import { leads, outreachMessages, socialLeads, type Lead, type SocialLead } from "@/db/schema";
 import { runBuildJob } from "@/lib/builder";
 import { isBlockedHost } from "@/lib/discovery/filters";
 import { env } from "@/lib/env";
-import { draftOutreach } from "@/lib/outreach/ai-copy";
+import { draftOutreach, formValuesFor, sentToday, type FormValues } from "@/lib/outreach";
 import { isSuppressed, logEvent, normalizeDomain, transitionLead } from "@/lib/pipeline/leads";
 import { scrapeSite } from "@/lib/scraper";
 import { getSettings, nicheNames, type Settings } from "@/lib/settings";
@@ -16,7 +16,7 @@ import { logSocialEvent, normalizeHandle, profileUrl, transitionSocial } from "@
 import { aiVerdict } from "@/lib/social/qualify";
 import { claimSocial, heldBy, recordSocialSent } from "@/lib/social/sent";
 import { chooseChannel } from "@/lib/social/signals";
-import { SOCIAL_CHANNELS, type Branding, type SocialAiVerdict, type SocialChannel, type SocialPost } from "@/lib/types";
+import { SOCIAL_CHANNELS, type Branding, type ContactForm, type SocialAiVerdict, type SocialChannel, type SocialPost } from "@/lib/types";
 import { aiAvailable } from "@/providers/ai";
 import { facebookPages } from "@/providers/facebook";
 import { instagramProfiles } from "@/providers/instagram";
@@ -111,6 +111,8 @@ export interface LeadCard {
   contactedAt: string | null;
   contactedBy: string | null;
   createdAt: string;
+  /** Handoff leads only: the form a person finishes in the extension. */
+  contactForm?: ContactForm;
 }
 
 /** A job (or Recreate) holds the row right now. */
@@ -129,6 +131,8 @@ export function websiteCard(l: Lead): LeadCard {
         return ["building", "Deploying the demo…"];
       case "demo_ready":
         return ["ready", "Demo is live"];
+      case "handoff":
+        return ["ready", `Send the contact form by hand: ${l.lastError ?? "the bot couldn't"}`];
       case "contacted":
         return ["contacted", "Messaged"];
       case "replied":
@@ -151,15 +155,16 @@ export function websiteCard(l: Lead): LeadCard {
     stage,
     stageLabel: label,
     demoUrl: l.demoUrl,
-    draftReady: l.status === "demo_ready" || l.status === "contacted",
-    channel: l.primaryEmail ? "email" : null,
+    draftReady: l.status === "demo_ready" || l.status === "handoff" || l.status === "contacted",
+    channel: l.status === "handoff" ? "form" : l.primaryEmail ? "email" : null,
     followers: null,
     niche: l.niche,
     error: stage === "failed" ? label : null,
-    claimedBy: null,
+    claimedBy: l.claimedBy,
     contactedAt: iso(l.contactedAt),
     contactedBy: null,
     createdAt: l.createdAt.toISOString(),
+    ...(l.status === "handoff" && l.contactForm ? { contactForm: l.contactForm } : {}),
   };
 }
 
@@ -560,7 +565,11 @@ async function restart(card: LeadCard, user: string, niche: string) {
 // ---------- draft & sent ----------
 
 export const draftSchema = z.object({ channel: z.enum(SOCIAL_CHANNELS).optional(), regenerate: z.boolean().optional() });
-export const sentSchema = z.object({ text: z.string().trim().min(1, "The message is empty").max(5000), channel: z.enum(SOCIAL_CHANNELS).optional() });
+export const sentSchema = z.object({
+  text: z.string().trim().min(1, "The message is empty").max(5000),
+  channel: z.enum([...SOCIAL_CHANNELS, "form"]).optional(),
+  subject: z.string().max(300).optional(),
+});
 
 type Fail = { ok: false; status: number; error: string };
 
@@ -615,15 +624,32 @@ export async function markSent(
   if (kind === "website") {
     const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
     if (!l) return { ok: false, status: 404, error: "Lead not found" };
-    if (l.status !== "demo_ready" && l.status !== "contacted") return { ok: false, status: 409, error: `Lead is ${l.status}` };
+    if (!["demo_ready", "handoff", "contacted"].includes(l.status)) return { ok: false, status: 409, error: `Lead is ${l.status}` };
+    const holder = heldByOther(l, user, await claimMinutes());
+    if (holder) return { ok: false, status: 409, error: `${holder} is already sending this form` };
+    const method = input.channel === "form" || input.channel === "email" ? input.channel : null;
+    // Logged like a bot send so it counts toward the daily cap.
+    if (method) {
+      await db.insert(outreachMessages).values({
+        leadId: id,
+        channel: method,
+        status: "sent",
+        recipient: method === "form" ? (l.contactForm?.pageUrl ?? l.websiteUrl) : (l.primaryEmail ?? l.emails[0] ?? null),
+        subject: input.subject ?? null,
+        body: input.text,
+        sentBy: user,
+        sentAt: new Date(),
+      });
+    }
     await transitionLead(l, "contacted", {
       stage: "manual",
-      message: `Messaged by ${user} on ${input.channel ?? "chat"} (extension)`,
-      patch: { contactedAt: l.contactedAt ?? new Date(), contactMethod: input.channel === "email" ? "email" : l.contactMethod },
+      message: `Messaged by ${user} on ${input.channel === "form" ? "their contact form" : (input.channel ?? "chat")} (extension)`,
+      patch: { contactedAt: l.contactedAt ?? new Date(), contactMethod: method ?? l.contactMethod, claimedBy: null, claimedAt: null },
       data: { by: user, channel: input.channel, text: input.text },
     });
     return { ok: true, lead: (await loadCard("website", id))! };
   }
+  if (input.channel === "form") return { ok: false, status: 400, error: "Social leads have no contact form" };
   const settings = await getSettings();
   let [l] = await db.select().from(socialLeads).where(eq(socialLeads.id, id)).limit(1);
   if (!l) return { ok: false, status: 404, error: "Lead not found" };
@@ -642,17 +668,28 @@ export async function markSent(
 
 // ---------- queue ----------
 
-export async function queue(tab: "ready" | "mine", user: string, q: string, claimMinutes: number): Promise<LeadCard[]> {
+export type QueueTab = "ready" | "mine" | "forms";
+
+export async function queue(tab: QueueTab, user: string, q: string, claimMinutes: number): Promise<{ items: LeadCard[]; note?: string }> {
   const term = q.trim() ? `%${likeSafe(q.trim())}%` : null;
   const socialQ = term ? or(ilike(socialLeads.handle, term), ilike(socialLeads.displayName, term)) : undefined;
   const webQ = term ? or(ilike(leads.businessName, term), ilike(leads.domain, term)) : undefined;
+
+  if (tab === "forms") {
+    // Hand sends count toward the same daily cap as the bot's.
+    const { limits } = await getSettings();
+    if ((await sentToday()) >= limits.dailyOutreachCap) return { items: [], note: `Daily cap of ${limits.dailyOutreachCap} reached. More tomorrow.` };
+    const free = or(isNull(leads.claimedBy), eq(leads.claimedBy, user), sql`${leads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
+    const rows = await db.select().from(leads).where(and(eq(leads.status, "handoff"), free, webQ)).orderBy(leads.demoReadyAt).limit(50);
+    return { items: rows.map(websiteCard) };
+  }
 
   if (tab === "mine") {
     const [s, w] = await Promise.all([
       db.select().from(socialLeads).where(and(eq(socialLeads.foundVia, `extension · ${user}`), socialQ)).orderBy(desc(socialLeads.createdAt)).limit(50),
       db.select().from(leads).where(and(eq(leads.externalId, `extension:${user}`), webQ)).orderBy(desc(leads.createdAt)).limit(50),
     ]);
-    return [...s.map(socialCard), ...w.map(websiteCard)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
+    return { items: [...s.map(socialCard), ...w.map(websiteCard)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50) };
   }
 
   const free = or(isNull(socialLeads.claimedBy), eq(socialLeads.claimedBy, user), sql`${socialLeads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
@@ -661,5 +698,52 @@ export async function queue(tab: "ready" | "mine", user: string, q: string, clai
     db.select().from(leads).where(and(eq(leads.status, "demo_ready"), isNull(leads.contactedAt), webQ)).orderBy(desc(leads.demoReadyAt)).limit(50),
   ]);
   const cards = [...s.map(socialCard), ...w.map(websiteCard)];
-  return cards.sort((a, b) => Number(b.draftReady) - Number(a.draftReady)).slice(0, 50);
+  return { items: cards.sort((a, b) => Number(b.draftReady) - Number(a.draftReady)).slice(0, 50) };
+}
+
+// ---------- handoff forms ----------
+
+const claimMinutes = async () => (await getSettings()).social.claimMinutes;
+
+/** Null when `user` may work the lead, otherwise who holds it. */
+function heldByOther(l: Pick<Lead, "claimedBy" | "claimedAt">, user: string, minutes: number): string | null {
+  if (!l.claimedBy || l.claimedBy === user || !l.claimedAt) return null;
+  return Date.now() - l.claimedAt.getTime() > minutes * 60_000 ? null : l.claimedBy;
+}
+
+/** Claim a handoff lead and return what Fill types into its form (sender profile + AI draft). */
+export async function formFor(id: number, user: string): Promise<{ ok: true; form: ContactForm; values: FormValues } | Fail> {
+  const settings = await getSettings();
+  const minutes = settings.social.claimMinutes;
+  const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
+  if (!l) return { ok: false, status: 404, error: "Lead not found" };
+  if (l.status !== "handoff" || !l.contactForm) return { ok: false, status: 409, error: `Lead is ${l.status}, not waiting for a person` };
+  const [claimed] = await db
+    .update(leads)
+    .set({ claimedBy: user, claimedAt: new Date() })
+    .where(
+      and(
+        eq(leads.id, id),
+        eq(leads.status, "handoff"),
+        or(isNull(leads.claimedBy), eq(leads.claimedBy, user), sql`${leads.claimedAt} < now() - make_interval(mins => ${minutes})`),
+      ),
+    )
+    .returning({ id: leads.id });
+  if (!claimed) return { ok: false, status: 409, error: `${heldByOther(l, user, minutes) ?? "Someone"} is already sending this form` };
+  const copy = await draftOutreach(l, settings);
+  return { ok: true, form: l.contactForm, values: formValuesFor(l, settings, copy.form) };
+}
+
+export const skipSchema = z.object({ reason: z.string().trim().min(1, "Say why").max(300) });
+
+/** The person couldn't send it (form broken, site down): mark it failed; retry-failed puts it back on outreach later. */
+export async function skipForm(id: number, user: string, reason: string): Promise<{ ok: true; lead: LeadCard } | Fail> {
+  const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
+  if (!l) return { ok: false, status: 404, error: "Lead not found" };
+  if (l.status !== "handoff") return { ok: false, status: 409, error: `Lead is ${l.status}` };
+  const holder = heldByOther(l, user, await claimMinutes());
+  if (holder) return { ok: false, status: 409, error: `${holder} is already sending this form` };
+  const message = `Skipped by ${user}: ${reason}`;
+  await transitionLead(l, "failed", { stage: "outreach", message, patch: { lastError: message, claimedBy: null, claimedAt: null }, data: { by: user } });
+  return { ok: true, lead: (await loadCard("website", id))! };
 }

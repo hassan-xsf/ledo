@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Check, Copy, ExternalLink, Link2, MousePointerClick, PartyPopper, RefreshCw, Send, TriangleAlert, Users, Wand2,
+  Check, ClipboardPen, Copy, ExternalLink, Link2, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
 } from "lucide-react";
 import { ApiError, call } from "../api";
+import { fillContactForm } from "../fill";
 import { extractSnapshot } from "../snapshot";
 import { addBuild, removeBuild } from "../storage";
-import { IN_PROGRESS, type Channel, type LeadCard, type Me, type Page, type Snapshot, type SourceKind } from "../types";
+import { IN_PROGRESS, type Channel, type ContactForm, type FormValues, type LeadCard, type Me, type Page, type Snapshot, type SourceKind } from "../types";
 import {
   Avatar, Button, CHANNELS, Card, ErrorBox, Field, IconButton, PlatformIcon, Skeleton, Spinner, StagePill,
   copyText, cx, defaultChannel, fmtFollowers, inputCls, leadPlatform, openTab, useToast,
@@ -413,7 +414,8 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
   const sub = lead.kind === "website" ? lead.domain : lead.handle ? `@${lead.handle}` : undefined;
   const followers = fmtFollowers(lead.followers);
   const claimedByOther = lead.claimedBy && lead.claimedBy !== me.user;
-  const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected";
+  const handoff = lead.status === "handoff";
+  const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected" && !handoff;
   const contacted = ["contacted", "replied", "closed"].includes(lead.stage);
 
   return (
@@ -469,6 +471,8 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
         {lead.stage === "rejected" && lead.error && <ErrorBox>{lead.error}</ErrorBox>}
 
         {building ? <Stepper lead={lead} /> : lead.demoUrl && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
+
+        {handoff && !claimedByOther && <FormHandoff lead={lead} onLead={onLead} />}
 
         {canMessage && (
           <div className="space-y-2.5 pt-1">
@@ -529,5 +533,161 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
         )}
       </div>
     </Card>
+  );
+}
+
+/* ---------- handoff: a person finishes the contact form ---------- */
+
+const SKIP_REASONS = ["Form is broken", "Site is down", "No form on the site", "Not a real business"];
+
+function FormHandoff({ lead, onLead }: { lead: LeadCard; onLead: (l: LeadCard) => void }) {
+  const toast = useToast();
+  const [data, setData] = useState<{ form: ContactForm; values: FormValues } | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState<"load" | "fill" | "sent" | "skip" | null>("load");
+  const [error, setError] = useState<string | null>(null);
+  const [skipping, setSkipping] = useState(false);
+  const [reason, setReason] = useState("");
+
+  // Claims the lead for this person and fetches the draft.
+  const load = async () => {
+    setBusy("load");
+    setError(null);
+    try {
+      const r = await call<{ form: ContactForm; values: FormValues }>(`/api/ext/leads/website/${lead.id}/form`, { method: "POST" });
+      setData(r);
+      setText(r.values.message);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  };
+  useEffect(() => void load(), [lead.id]);
+
+  async function goToForm() {
+    if (!data) return;
+    const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (t?.id != null) await chrome.tabs.update(t.id, { url: data.form.pageUrl });
+  }
+
+  async function fill() {
+    if (!data) return;
+    setBusy("fill");
+    setError(null);
+    try {
+      const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (t?.id == null) throw new Error("No active tab");
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId: t.id },
+        func: fillContactForm,
+        args: [data.form, { ...data.values, message: text }],
+      });
+      const r = res?.result as { filled: number; found: boolean } | undefined;
+      if (!r?.found) setError("No contact form on this page. Press Go to form, or open the form yourself (some open from a button), then Fill again.");
+      else if (r.filled === 0) setError("Found the form but filled nothing. Fill it by hand.");
+      else toast(`Filled ${r.filled} field${r.filled === 1 ? "" : "s"}. Check it, solve the captcha, press Send.`);
+    } catch (e) {
+      setError(`Can't fill this page: ${(e as Error).message}`);
+    }
+    setBusy(null);
+  }
+
+  async function markSent() {
+    setBusy("sent");
+    setError(null);
+    try {
+      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/website/${lead.id}/sent`, {
+        body: { text, channel: "form", subject: data?.values.subject },
+      });
+      onLead(r.lead);
+      toast("Marked as sent.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  async function skip() {
+    setBusy("skip");
+    setError(null);
+    try {
+      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/website/${lead.id}/skip`, { body: { reason: reason.trim() } });
+      onLead(r.lead);
+      toast("Skipped.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  if (busy === "load") return <Skeleton className="h-40" />;
+  if (!data)
+    return (
+      <div className="space-y-2">
+        <ErrorBox>{error ?? "Couldn't load the form."}</ErrorBox>
+        <Button onClick={load}>
+          <RefreshCw className="h-4 w-4" /> Try again
+        </Button>
+      </div>
+    );
+
+  const captcha = data.form.hasCaptcha;
+  return (
+    <div className="animate-fade-in space-y-2.5 pt-1">
+      <div className="flex gap-2 rounded-lg border border-tone-amber/30 bg-tone-amber/10 px-3 py-2 text-[13px] text-tone-amber">
+        <ClipboardPen className="mt-0.5 h-4 w-4 shrink-0" />
+        <span>
+          {captcha ? `Their form has a ${data.form.captchaType ?? "captcha"}.` : "The bot couldn't send their form."} Fill it,{" "}
+          {captcha ? "solve the captcha, " : ""}press their Send, then Mark sent.
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={goToForm} disabled={!!busy}>
+          <ExternalLink className="h-4 w-4" /> Go to form
+        </Button>
+        <Button variant="primary" onClick={fill} loading={busy === "fill"} disabled={!!busy}>
+          {busy !== "fill" && <Wand2 className="h-4 w-4" />} Fill
+        </Button>
+      </div>
+      {data.values.subject && (
+        <div className="truncate rounded-lg bg-surface-2 px-3 py-1.5 text-xs text-muted ring-1 ring-border">
+          <span className="text-subtle">Subject:</span> {data.values.subject}
+        </div>
+      )}
+      <textarea className={cx(inputCls, "min-h-[140px] resize-y leading-5")} value={text} onChange={(e) => setText(e.target.value)} aria-label="Message" />
+      {error && <ErrorBox>{error}</ErrorBox>}
+      <Button className="w-full" onClick={markSent} loading={busy === "sent"} disabled={!!busy || !text.trim()}>
+        {busy !== "sent" && <Send className="h-4 w-4" />} Mark sent
+      </Button>
+      {!skipping ? (
+        <Button variant="ghost" className="w-full" onClick={() => setSkipping(true)} disabled={!!busy}>
+          <SkipForward className="h-4 w-4" /> Can't send it
+        </Button>
+      ) : (
+        <div className="animate-fade-in space-y-2 rounded-lg border border-border bg-surface-2 p-2.5">
+          <div className="flex flex-wrap gap-1.5">
+            {SKIP_REASONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setReason(r)}
+                className={cx("rounded-md px-2 py-1 text-2xs ring-1", reason === r ? "bg-surface-3 text-fg ring-border-strong" : "text-muted ring-border hover:text-fg")}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why? (marks the lead failed)" maxLength={300} />
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="ghost" onClick={() => setSkipping(false)} disabled={!!busy}>
+              Cancel
+            </Button>
+            <Button onClick={skip} loading={busy === "skip"} disabled={!!busy || !reason.trim()}>
+              Skip lead
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

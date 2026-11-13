@@ -1,18 +1,46 @@
 # TODOs
 
-## Before the first real send (status 2026-11-12)
 
-Pipeline today: 521 website demos ready, 487 discovered, 6 qualified, 12 social drafts ready (865 social leads found). Nothing sent yet; auto-send is off.
+## Captcha and failed forms: hand them to a person in the extension
 
-Needs the owner:
-- [ ] **Sending email**: pick the outreach mailbox/domain (see "Email deliverability" below), put SMTP_* in the VM `~/ledo/.env`, run the mail-tester check.
-- [ ] **Interns**: add them to `TEAM_USERS` (empty now) so they can log in to the extension and send DMs.
-- [ ] **Decide the daily send target** (40/day now) and turn on "Auto-submit contact forms" / "Auto-send emails" in Settings → Limits when ready.
-- [ ] **Cloudflare**: rate-limit rule on `/login` and `/api/ext/login`; regenerate the origin cert; add `ledo` to RESERVED in the Kyne worker.
-- [ ] **Instagram Graph token** (optional, replaces Apify; section below).
-- [ ] **Serper credits**: free tier looks like a one-time grant per key; watch Settings → Providers. When it runs out the SearXNG web provider takes over automatically.
+Done in code (2026-11-13): new lead status `handoff`, the extension's **Forms** tab, and Go / Fill / Mark sent /
+Can't send it (see EXTENSION.md). These now go to `handoff` instead of `failed`: leads whose form has a captcha,
+and leads whose form kept failing (after 3 tries). The scraper now qualifies leads whose only contact is a captcha form.
 
-Open observations: Facebook direct fetch fails with HTTP 400; ~40% of scrapes fail because the sites themselves block or are down.
+- [ ] Deploy: `npm run db:migrate` (0002: `leads.claimed_by/claimed_at`, `outreach_messages.sent_by`), restart web +
+      worker, rebuild the extension (`cd extension && npm run build`) and reload it for the team.
+- [ ] Old leads: failed outreach leads that still have a form, and captcha-only leads disqualified at scrape, aren't
+      moved automatically. SQL to move the failed ones:
+      `update leads set status='handoff', failed_stage=null where status='failed' and failed_stage='outreach' and contact_form is not null and demo_url is not null;`
+
+## Outreach throughput: 1000 leads/day
+
+Now (2026-11-13) it does at most ~20 leads/hour (~160/day). The limits:
+
+| Limit | Where | Now |
+|---|---|---|
+| Random 1-4 min wait between leads | `src/lib/outreach/index.ts:100` | ~2.5 min/lead, so 5 leads take ~10-12 min |
+| Run schedule / batch | `outreach` in `src/lib/pipeline/registry.ts`, `outreachBatch` | every 15 min, 5 leads |
+| One lead at a time | `runOutreachJob` loop | a form takes ~30-45 s (page load, typing, up to 15 s waiting for confirmation) |
+| Email cap | `dailyEmailCap` | 20/day |
+| Send window | `sendWindowStartHour`/`EndHour` | 9-17 in the lead's timezone (8 h) |
+
+Math: 1000 in an 8 h window = ~2 leads/min, one every ~30 s. One browser doing forms one after
+another can't keep up, so it needs parallel sends as well as bigger numbers.
+
+- [x] **Drop the wait for form-only leads.** (done 2026-11-13: emails keep a 20-40 s gap in `deliverEmail`) Each form goes to a different site, so it protects nothing.
+      Keep a short gap (~20-40 s) only between emails.
+- [x] **Schedule every 5 min, `outreachBatch` ~12** (done 2026-11-13) (96 runs × ~11 = ~1000). `pacedCap` already spreads the
+      daily cap across the window. The advisory lock skips a run if the last one is still going.
+- [x] **3-4 forms in parallel** (done 2026-11-13: `FORM_CONCURRENCY = 2`; watch the VM CPU) (separate browser contexts on the shared browser) so a batch of 12 fits in 5 min.
+      Check the VM can take it (1 vCPU on the Oracle box; Chromium is the heavy part).
+- [x] **`dailyOutreachCap`** is already 1000.
+- [ ] **Widen the send window** if needed (e.g. 8-18 = 10 h) so it's ~1.7/min instead of ~2.
+- [ ] **Email can't do 1000/day from one mailbox.** Cold email is ~30-50/day per warmed mailbox, so 1000
+      would need ~20-30 mailboxes over a few outreach domains (rotate the sender per send). Until then, forms
+      carry the volume and email stays low (see "Email deliverability").
+- [ ] **Supply:** 600 `demo_ready` = under one day at 1000/day. Scrape/build batches (`scrapeBatch` 10,
+      `buildBatch` 5) and discovery need to produce ~1000 demos/day to keep this up.
 
 ## Email deliverability
 

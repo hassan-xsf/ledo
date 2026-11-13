@@ -157,6 +157,8 @@ export async function runLeadJob(_prev: ActionResult | null, fd: FormData): Prom
     if (r.processed === 0) {
       return fail(`Nothing processed. The ${job} job only picks up leads in its input status.`);
     }
+    // Processed but neither sent nor failed: the job said why (e.g. daily email cap).
+    if (r.succeeded === 0 && r.failed === 0 && r.message) return fail(r.message);
     const summary = `${job}: ${r.status} (${r.succeeded}/${r.processed} ok)`;
     return r.status === "error" ? fail(`${summary}${r.message ? ` - ${r.message.split("\n")[0]}` : ""}`) : ok(summary);
   } catch (err) {

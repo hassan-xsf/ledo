@@ -77,14 +77,11 @@ async function scrapeLead(lead: Lead, useAi: boolean) {
     return;
   }
 
-  // Outreach can't get past a captcha, so a captcha form alone isn't worth building a demo for.
-  const usableForm = result.contactForm && !result.contactForm.hasCaptcha;
-  if (!result.primaryEmail && !usableForm) {
+  // A captcha form still counts: outreach hands it to a person in the extension.
+  if (!result.primaryEmail && !result.contactForm) {
     await transitionLead(lead, "disqualified", {
       stage: "scrape",
-      message: result.contactForm
-        ? `No email found and the contact form has a ${result.contactForm.captchaType ?? "captcha"}`
-        : "No email or contact form found",
+      message: "No email or contact form found",
       patch: scraped,
       data,
     });

@@ -1,10 +1,10 @@
-import { and, countDistinct, eq, gte } from "drizzle-orm";
+import { and, asc, countDistinct, eq, gte } from "drizzle-orm";
 import { db } from "@/db";
-import { outreachMessages, type Lead } from "@/db/schema";
+import { leads, outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
-import { claimLeads, isSuppressed, logEvent, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
+import { claimLeads, isSuppressed, logEvent, MAX_ATTEMPTS, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
 import { getSettings, type Settings } from "@/lib/settings";
-import type { ContactMethod, JobOptions, JobResult } from "@/lib/types";
+import type { ContactMethod, JobOptions, JobResult, LeadStatus } from "@/lib/types";
 import { addressOf, sendEmail } from "./email";
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
@@ -24,10 +24,30 @@ export {
   verifyUnsubscribeToken,
 } from "./templates";
 
-/** Form failures that retrying won't fix. */
-const PERMANENT_FORM_FAILURES = new Set(["captcha"]);
+/** Leads contacted at once per run. Chromium is the heavy part; the VM has 1 vCPU. */
+const FORM_CONCURRENCY = 2;
+
+/**
+ * Form failures the bot can't fix by retrying: captcha, or the form itself is wrong (gone even after re-detecting
+ * it, nothing to fill, rejects our values, server refuses it). These go straight to a person in the extension.
+ * Timeouts, 5xx and "no confirmation" are retried first (MAX_ATTEMPTS), then handed over too.
+ */
+export function isPermanentFormFailure(reason: string | undefined): boolean {
+  return /^(captcha|form_not_found|no_fields_filled|validation|http_4\d\d)$/.test(reason ?? "");
+}
 
 const empty = (message: string): JobResult => ({ processed: 0, succeeded: 0, failed: 0, message });
+
+let stopping = false;
+/** Worker shutdown: finish the lead in hand, release the rest, so the run ends before the process exits. */
+export function stopOutreach() {
+  stopping = true;
+}
+
+/** setTimeout that ends early once stopOutreach() is called. */
+async function pause(ms: number) {
+  for (const end = Date.now() + ms; !stopping && Date.now() < end; ) await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
+}
 
 /** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's). Supports windows that wrap midnight. */
 export function inSendWindow(now: Date, limits: Pick<Settings["limits"], "sendWindowStartHour" | "sendWindowEndHour">, timeZone?: string | null): boolean {
@@ -74,7 +94,7 @@ export async function sentToday(channel?: ContactMethod): Promise<number> {
  * Phase 3: contact leads whose demo is ready. Sends on every usable channel
  * (contact form and email), and logs every attempt
  * in outreach_messages. A manual run for one lead (opts.leadId) ignores the
- * send window and the daily cap.
+ * send window and the daily cap, but not the daily email cap.
  */
 export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> {
   const settings = await getSettings();
@@ -88,40 +108,56 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   const remaining = manual ? 1 : pacedCap(new Date(), limits) - sent;
   if (remaining <= 0) return empty(`Pacing: ${sent} sent, next slot later today`);
 
-  const batch = await claimLeads("demo_ready", Math.min(opts.limit ?? limits.outreachBatch, remaining), opts.leadId);
-  if (batch.length === 0) return empty("No leads ready for outreach");
-
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
+  // One queued (held-back) email per scheduled run, before new leads: it has waited longest.
+  const queued = manual ? null : await sendQueuedEmail(settings);
+  if (queued) {
+    result.processed++;
+    result[queued === "sent" ? "succeeded" : "failed"]++;
+  }
+  const room = Math.min(opts.limit ?? limits.outreachBatch, remaining - (queued ? 1 : 0));
+  const batch = room > 0 ? await claimLeads("demo_ready", room, opts.leadId) : [];
+  if (batch.length === 0) return result.processed ? result : empty("No leads ready for outreach");
+
   try {
-    // One at a time: the browser is shared and sites shouldn't see bursts.
-    let attempted = false;
-    for (const lead of batch) {
-      // Random 1-4 min gap between sends so they don't land at machine-regular times.
-      if (attempted && !manual && !env.OUTREACH_DRY_RUN) await new Promise((r) => setTimeout(r, 60_000 + Math.random() * 180_000));
-      result.processed++;
-      try {
-        const outcome = await contactLead(lead, settings, manual);
-        attempted = outcome !== "skipped";
-        if (outcome === "contacted") result.succeeded++;
-        else if (outcome === "failed") result.failed++;
-      } catch (err) {
-        result.failed++;
-        await recordFailure(lead, "outreach", err);
+    // A few at once: each form is a different site in its own browser context. Emails keep a gap (deliverEmail).
+    // ponytail: parallel leads read the email cap before any of them sends, so it can overshoot by FORM_CONCURRENCY - 1.
+    const queue = [...batch];
+    const next = async (): Promise<void> => {
+      for (let lead = queue.shift(); lead; lead = queue.shift()) {
+        if (stopping) {
+          await releaseLead(lead.id);
+          continue;
+        }
+        result.processed++;
+        try {
+          const outcome = await contactLead(lead, settings, manual);
+          if (outcome === "contacted") result.succeeded++;
+          else if (outcome === "failed") result.failed++;
+          else if (outcome === "capped") result.message = `Not sent: daily email cap of ${limits.dailyEmailCap} reached and there's no contact form. Try again tomorrow.`;
+        } catch (err) {
+          result.failed++;
+          await recordFailure(lead, "outreach", err);
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(FORM_CONCURRENCY, batch.length) }, next));
   } finally {
     await closeBrowser();
   }
-  return { ...result, message: env.OUTREACH_DRY_RUN ? "Dry run: nothing was actually sent" : undefined };
+  return { ...result, message: env.OUTREACH_DRY_RUN ? "Dry run: nothing was actually sent" : result.message };
 }
 
-type LeadOutcome = "contacted" | "failed" | "skipped";
+/** "capped": a manual send that only had email, with the email cap already reached. */
+type LeadOutcome = "contacted" | "failed" | "skipped" | "handoff" | "capped";
 
 interface Attempt {
   ok: boolean;
   error?: string;
   /** Retrying won't help (e.g. captcha). */
   permanent?: boolean;
+  /** The form turned out to be a mailto link and was dropped from the lead. */
+  formGone?: boolean;
   /** Form confirmation text, screenshot, message id… for the timeline. */
   detail?: Record<string, unknown>;
 }
@@ -144,24 +180,47 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
 
   const channels = chooseChannels(lead, settings);
   if (channels.length === 0) {
-    const why = lead.contactForm?.hasCaptcha ? "Contact form has a captcha and no email is known" : "No usable contact form or email";
-    await transitionLead(lead, "failed", { stage: "outreach", message: why });
+    // A form the bot can't send (captcha) still works for a person in the extension.
+    if (lead.contactForm) return handOff(lead, lead.contactForm.hasCaptcha ? "Contact form has a captcha" : "Contact form has no fields the bot can fill");
+    await transitionLead(lead, "failed", { stage: "outreach", message: "No usable contact form or email" });
     return "failed";
   }
   // A scheduled run only uses the channels switched on; the rest wait for a person.
-  // Emails have their own daily cap (deliverability); forms only count toward dailyOutreachCap.
-  const emailRoom = manual || !channels.includes("email") || (await sentToday("email")) < settings.limits.dailyEmailCap;
-  const allowed = manual ? channels : channels.filter((c) => (c === "form" ? settings.limits.autoForm : settings.limits.autoEmail && emailRoom));
+  // Emails have their own daily cap (deliverability), hard even for manual sends; forms only count toward dailyOutreachCap.
+  const emailRoom = !channels.includes("email") || (await sentToday("email")) < settings.limits.dailyEmailCap;
+  const allowed = channels.filter((c) => (c === "form" ? manual || settings.limits.autoForm : (manual || settings.limits.autoEmail) && emailRoom));
   if (allowed.length === 0) {
+    if (manual) {
+      await releaseLead(lead.id);
+      await logEvent(lead.id, "outreach", "email_held", `Send refused: daily email cap of ${settings.limits.dailyEmailCap} reached. Still ready; goes out on a later run.`);
+      return "capped";
+    }
+    // Email held and the form needs a person (captcha): hand the form over now, the email waits in the queue.
+    if (lead.contactForm && !channels.includes("form")) {
+      const why = emailRoom ? "auto-send email is off" : `daily email cap of ${settings.limits.dailyEmailCap} reached`;
+      const copy = await draftOutreach(lead, settings);
+      const outcome = await handOff(lead, `Contact form has a captcha; email held (${why})`);
+      await queueEmail(lead, copy.email, why);
+      return outcome;
+    }
     // ponytail: parked a day so it doesn't block the batch; a person can still send it any time.
     await releaseLead(lead.id, 24 * 60);
     return "skipped";
   }
 
   const copy = await draftOutreach(lead, settings);
+  // A usable email that this run holds back (cap full / auto-email off). If the lead leaves demo_ready below, it's
+  // queued for a later run (sendQueuedEmail) so it isn't lost; if the lead comes back for a retry, it's tried then.
+  const held = channels.includes("email") && !allowed.includes("email")
+    ? (emailRoom ? "auto-send email is off" : `daily email cap of ${settings.limits.dailyEmailCap} reached`)
+    : null;
+  const queueHeld = async () => {
+    if (held) await queueEmail(lead, copy.email, held);
+  };
   const errors: string[] = [];
   const sent: { channel: ContactMethod; detail?: Record<string, unknown> }[] = [];
   let allPermanent = true;
+  let formLeft = !!lead.contactForm;
   // Every usable channel: a lead with a form and an email gets both.
   for (const channel of allowed) {
     const attempt = channel === "form" ? await tryForm(lead, settings, copy.form) : await tryEmail(lead, copy.email, settings);
@@ -171,6 +230,7 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
     }
     errors.push(`${channel}: ${attempt.error}`);
     allPermanent &&= attempt.permanent === true;
+    if (attempt.formGone) formLeft = false;
     await logEvent(
       lead.id,
       "outreach",
@@ -182,20 +242,34 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
   if (sent.length) {
     await transitionLead(lead, "contacted", {
       stage: "outreach",
-      message: `Contacted by ${sent.map((s) => s.channel).join(" + ")}${errors.length ? ` (${errors.join("; ")})` : ""}${env.OUTREACH_DRY_RUN ? " [dry run]" : ""}`,
+      message: `Contacted by ${sent.map((s) => s.channel).join(" + ")}${errors.length ? ` (${errors.join("; ")})` : ""}${held ? ` (email queued: ${held})` : ""}${env.OUTREACH_DRY_RUN ? " [dry run]" : ""}`,
       patch: { contactMethod: sent[0].channel, contactedAt: new Date() },
       data: { channels: sent.map((s) => s.channel), dryRun: env.OUTREACH_DRY_RUN, ...Object.assign({}, ...sent.map((s) => s.detail)), errors: errors.length ? errors : undefined },
     });
+    await queueHeld();
     return "contacted";
   }
 
   const message = errors.join("; ");
+  // Instead of ending as failed, a lead that still has a form goes to a person.
+  if (formLeft && (allPermanent || lead.attempts + 1 >= MAX_ATTEMPTS)) {
+    const outcome = await handOff(lead, message);
+    await queueHeld();
+    return outcome;
+  }
   if (allPermanent) {
     await transitionLead(lead, "failed", { stage: "outreach", message, patch: { lastError: message } });
-  } else {
-    await recordFailure(lead, "outreach", message);
+    await queueHeld();
+  } else if (await recordFailure(lead, "outreach", message)) {
+    await queueHeld();
   }
   return "failed";
+}
+
+/** Park the lead for a person to finish the form in the extension (Forms tab). */
+async function handOff(lead: Lead, why: string): Promise<LeadOutcome> {
+  await transitionLead(lead, "handoff", { stage: "outreach", message: `Handed to a person: ${why}`, patch: { lastError: why, claimedBy: null, claimedAt: null } });
+  return "handoff";
 }
 
 /** Channels to send on, in order (all of them are used). Form is skipped when it has a captcha. */
@@ -230,6 +304,7 @@ export function formValuesFor(lead: Lead, settings: Settings, message: RenderedM
     website: sender.website,
     subject: message.subject,
     message: message.body,
+    zip: lead.address?.match(/\b\d{5}\b(?!.*\b\d{5}\b)/)?.[0],
   };
 }
 
@@ -257,27 +332,112 @@ async function tryForm(lead: Lead, settings: Settings, draft: Draft): Promise<At
     sentAt: res.ok ? new Date() : null,
   });
   const detail = { pageUrl: form.pageUrl, confirmation: res.confirmationText, screenshotPath: res.screenshotPath, ...copyDetail(draft) };
+  // Keep a form found again on the rendered page, and remember a captcha so later runs skip the bot.
+  const fixed = res.repairedForm ?? form;
+  if (res.repairedForm || (res.reason === "captcha" && !fixed.hasCaptcha)) {
+    const saved = { ...fixed, hasCaptcha: fixed.hasCaptcha || res.reason === "captcha" };
+    await db.update(leads).set({ contactForm: saved }).where(eq(leads.id, lead.id));
+    lead.contactForm = saved;
+  }
+  if (res.reason === "mailto_form") {
+    // The form only opens an email draft: drop it and email that address instead on the retry.
+    const to = res.confirmationText?.trim().toLowerCase();
+    const email = to && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(to) && !recipientEmail(lead) ? { emails: [to], primaryEmail: to } : {};
+    await db.update(leads).set({ contactForm: null, ...email }).where(eq(leads.id, lead.id));
+    return { ok: false, error: error ?? "mailto_form", permanent: !email.primaryEmail && !recipientEmail(lead), formGone: true, detail };
+  }
   return res.ok
     ? { ok: true, detail }
-    : { ok: false, error: error ?? "unknown", permanent: PERMANENT_FORM_FAILURES.has(res.reason ?? ""), detail };
+    : { ok: false, error: error ?? "unknown", permanent: isPermanentFormFailure(res.reason), detail };
+}
+
+/** Next time this process may send an email: sends are spaced 20-40 s apart so they don't go out in a burst. */
+let nextEmailAt = 0;
+
+/** Send one outreach email; never throws. */
+async function deliverEmail(leadId: number, to: string, subject: string, body: string, settings: Settings) {
+  if (!env.OUTREACH_DRY_RUN) {
+    const wait = nextEmailAt - Date.now();
+    nextEmailAt = Math.max(Date.now(), nextEmailAt) + 20_000 + Math.random() * 20_000;
+    if (wait > 0) await pause(wait);
+  }
+  try {
+    const messageId = await sendEmail({
+      to,
+      subject,
+      text: body,
+      unsubscribeUrl: unsubscribeUrl(leadId),
+      replyTo: settings.sender.email || addressOf(env.MAIL_FROM),
+    });
+    return { messageId, error: null };
+  } catch (err) {
+    return { messageId: null, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Save an email this run held back, ready to send on a later run. */
+async function queueEmail(lead: Lead, draft: Draft, why: string) {
+  const to = recipientEmail(lead)!;
+  await db.insert(outreachMessages).values({
+    leadId: lead.id,
+    channel: "email",
+    status: "queued",
+    recipient: to,
+    subject: draft.subject,
+    body: draft.body,
+    dryRun: env.OUTREACH_DRY_RUN,
+    generatedBy: draft.generatedBy,
+    error: `Held: ${why}`,
+  });
+  await logEvent(lead.id, "outreach", "email_queued", `Email to ${to} queued (${why}); it goes out on a later run`);
+}
+
+/** Lead statuses where a queued email is no longer wanted. */
+const DROP_QUEUED = new Set<LeadStatus>(["replied", "won", "lost", "suppressed", "paused"]);
+
+/**
+ * Send the oldest queued email that's in its lead's send window, if auto-email is on and the email cap has room.
+ * Queued emails for leads that replied, closed or unsubscribed meanwhile are dropped (status "skipped").
+ */
+async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | null> {
+  const { limits } = settings;
+  if (!limits.autoEmail || (await sentToday("email")) >= limits.dailyEmailCap) return null;
+  // ponytail: scans the 50 oldest; fine while the queue is small, page through it if it ever isn't.
+  const rows = await db
+    .select({ msg: outreachMessages, lead: leads })
+    .from(outreachMessages)
+    .innerJoin(leads, eq(leads.id, outreachMessages.leadId))
+    .where(and(eq(outreachMessages.status, "queued"), eq(outreachMessages.channel, "email")))
+    .orderBy(asc(outreachMessages.createdAt))
+    .limit(50);
+  for (const { msg, lead } of rows) {
+    if (DROP_QUEUED.has(lead.status) || (await isSuppressed([msg.recipient, ...lead.emails, lead.primaryEmail, lead.domain]))) {
+      await db.update(outreachMessages).set({ status: "skipped", error: `Dropped: lead is ${lead.status} or unsubscribed` }).where(eq(outreachMessages.id, msg.id));
+      continue;
+    }
+    if (!inSendWindow(new Date(), limits, leadTimeZone(lead.address))) continue;
+
+    const { messageId, error } = await deliverEmail(lead.id, msg.recipient!, msg.subject ?? "", msg.body, settings);
+    await db
+      .update(outreachMessages)
+      .set({ status: error ? "failed" : "sent", providerMessageId: messageId, error, dryRun: env.OUTREACH_DRY_RUN, sentAt: error ? null : new Date() })
+      .where(eq(outreachMessages.id, msg.id));
+    if (error) {
+      await logEvent(lead.id, "outreach", "email_failed", `Queued email to ${msg.recipient} failed: ${error}`);
+      return "failed";
+    }
+    // A handed-off or failed lead is now contacted; a contacted one just gets the event.
+    if (lead.status === "contacted") await logEvent(lead.id, "outreach", "email_sent", `Queued email sent to ${msg.recipient}`);
+    else await transitionLead(lead, "contacted", { stage: "outreach", message: `Contacted by email (queued, sent to ${msg.recipient})`, patch: { contactMethod: "email", contactedAt: new Date() } });
+    return "sent";
+  }
+  return null;
 }
 
 async function tryEmail(lead: Lead, draft: Draft, settings: Settings): Promise<Attempt> {
   const to = recipientEmail(lead)!;
   const { subject, body } = draft;
-  let messageId: string | null = null;
-  let error: string | null = null;
-  try {
-    messageId = await sendEmail({
-      to,
-      subject,
-      text: body,
-      unsubscribeUrl: unsubscribeUrl(lead.id),
-      replyTo: settings.sender.email || addressOf(env.MAIL_FROM),
-    });
-  } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
-  }
+  const { messageId, error } = await deliverEmail(lead.id, to, subject, body, settings);
   await db.insert(outreachMessages).values({
     leadId: lead.id,
     channel: "email",

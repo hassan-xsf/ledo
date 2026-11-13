@@ -30,6 +30,21 @@ export type LeadCard = {
   contactedAt: string | null;
   contactedBy: string | null;
   createdAt: string;
+  contactForm?: ContactForm; // handoff leads only: the form a person finishes
+};
+
+export type ContactForm = {
+  pageUrl: string;
+  selector: string;
+  fields: { selector: string; name?: string; label?: string; type: string; required: boolean; role: string }[];
+  hasCaptcha: boolean;
+  captchaType?: string;
+};
+
+/** What Fill types into a contact form (sender profile + AI draft). */
+export type FormValues = {
+  name: string; firstName: string; lastName: string; email: string; phone: string;
+  company: string; website: string; subject: string; message: string; zip?: string;
 };
 
 export type Snapshot = {

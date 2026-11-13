@@ -7,7 +7,9 @@ A side panel for the team. On any website, Instagram profile or Facebook page it
 
 Interns sign in with their Ledo credentials (`TEAM_USERS`). The extension has an **On/Off** switch. When it's off, it makes no calls and reads no pages. The admin can also switch it off for everyone in Settings.
 
-The extension never sends a message by itself. A person always presses Send in Instagram, Facebook, WhatsApp or email.
+The extension never sends a message by itself. A person always presses Send in Instagram, Facebook, WhatsApp, email or the business's contact form.
+
+**Forms tab.** The bot never solves captchas. A website lead whose contact form has a captcha, or whose form the bot kept failing to send, moves to status `handoff` instead of `failed` (only when the form is its last channel: a lead with an email gets the email). The Forms tab lists these leads. Click one to open its contact page. **This page** then shows **Go to form**, **Fill** (types the sender profile and AI draft into the form, never touches the captcha, never presses Send), the editable message, **Mark sent**, and **Can't send it** (marks the lead failed with a reason). Opening a lead claims it for 30 minutes so two people don't send the same form. Sends made by hand count toward `dailyOutreachCap`. When the cap is reached, the tab shows nothing until the next day.
 
 ## Layout
 
@@ -117,19 +119,32 @@ Response: `{ ok, text, channel, subject? }`
 
 ### POST /api/ext/leads/:kind/:id/sent
 
-Request: `{ text, channel }`
+Request: `{ text, channel, subject? }`. `channel` can also be `"form"` (website leads only).
 
 Response: `{ ok, lead: LeadCard }`
 
-It logs the message, marks the lead `contacted`, and schedules the follow-up.
+It logs the message, marks the lead `contacted`, and schedules the follow-up. On a website lead, a `form` or `email` send is also logged in `outreach_messages` (with `sent_by`), so it counts toward the daily cap.
 
-### GET /api/ext/queue?tab=ready|mine&q=
+### POST /api/ext/leads/website/:id/form
 
-Response: `{ ok, items: LeadCard[] }`
+Claims a `handoff` lead for this user (for `claimMinutes`, default 30) and returns what **Fill** types in.
+
+Response: `{ ok, form: ContactForm, values: { name, firstName, lastName, email, phone, company, website, subject, message, zip? } }`
+
+It returns `409` when someone else holds the lead or it's no longer `handoff`.
+
+### POST /api/ext/leads/website/:id/skip
+
+Request: `{ reason }`. The person couldn't send the form (it's broken, or the site is down). This marks the lead `failed`.
+
+### GET /api/ext/queue?tab=ready|forms|mine&q=
+
+Response: `{ ok, items: LeadCard[], note?: string }`. `note` explains why the list is empty, for example when the daily cap is reached.
 
 | Tab | Contents |
 |---|---|
 | `ready` | Leads with a demo that nobody has contacted yet, sorted with the ones that have a ready draft first |
+| `forms` | `handoff` website leads that nobody else holds, oldest demo first. They need a person to send the contact form. |
 | `mine` | Leads this user created with the extension (the last 50), newest first |
 
 `q` filters by name, handle or domain.
@@ -151,5 +166,6 @@ LeadCard = {
   claimedBy: string | null,
   contactedAt: string | null, contactedBy: string | null,
   createdAt: string,
+  contactForm?: ContactForm, // handoff leads only: { pageUrl, selector, fields, hasCaptcha, captchaType? }
 }
 ```

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
+import { ClipboardPen, Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
 import { ApiError, call, login } from "../api";
 import { getStore, setStore } from "../storage";
 import type { Me, Store } from "../types";
@@ -186,10 +186,11 @@ function DisabledState() {
 
 /* ---------- signed-in main ---------- */
 
-type Tab = "page" | "queue" | "mine";
+type Tab = "page" | "queue" | "forms" | "mine";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "page", label: "This page", icon: <Sparkles className="h-3.5 w-3.5" /> },
   { id: "queue", label: "Queue", icon: <Inbox className="h-3.5 w-3.5" /> },
+  { id: "forms", label: "Forms", icon: <ClipboardPen className="h-3.5 w-3.5" /> },
   { id: "mine", label: "Mine", icon: <UserRound className="h-3.5 w-3.5" /> },
 ];
 
@@ -225,7 +226,7 @@ function Main() {
   return (
     <>
       <nav className="sticky top-12 z-20 border-b border-border bg-bg/85 px-3 py-2 backdrop-blur">
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-1 ring-1 ring-border">
+        <div className="grid grid-cols-4 gap-1 rounded-lg bg-surface p-1 ring-1 ring-border">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -253,7 +254,10 @@ function Main() {
             <div className={tab === "page" ? "" : "hidden"}>
               <ThisPage me={me} />
             </div>
-            {tab !== "page" && <QueueList key={tab} tab={tab === "queue" ? "ready" : "mine"} onOpen={(l) => goTo(l.url)} />}
+            {/* Forms: open the contact page itself; This page then shows the Fill / Mark sent card. */}
+            {tab !== "page" && (
+              <QueueList key={tab} tab={tab === "queue" ? "ready" : tab} onOpen={(l) => goTo(l.contactForm?.pageUrl ?? l.url)} />
+            )}
           </>
         )}
       </main>

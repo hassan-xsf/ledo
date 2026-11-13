@@ -213,7 +213,7 @@ function extractFields($: CheerioAPI, form: Element, formSelector: string): Cont
 
 const CAPTCHA_PATTERNS: [string, RegExp][] = [
   ["hcaptcha", /hcaptcha/i],
-  ["turnstile", /cf-turnstile|challenges\.cloudflare\.com\/turnstile/i],
+  ["turnstile", /cf-turnstile|data-turnstile-sitekey|challenges\.cloudflare\.com\/turnstile/i],
   ["recaptcha", /g-recaptcha|grecaptcha|google\.com\/recaptcha|recaptcha\.net|wpcf7-recaptcha|recaptcha/i],
 ];
 
@@ -228,6 +228,8 @@ function detectCaptcha($: CheerioAPI, form: Element): string | undefined {
     .join(" ");
   for (const [type, re] of CAPTCHA_PATTERNS) if (re.test(scripts)) return type;
   if ($(form).find('[name*="captcha" i], [class*="captcha" i]').length) return "other";
+  // Wix forms ask a bot to "confirm you're human" after submit, every time we've tried.
+  if (/wix\.com/i.test($('meta[name="generator" i]').attr("content") ?? "")) return "wix";
   return undefined;
 }
 

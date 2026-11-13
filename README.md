@@ -34,7 +34,7 @@ flowchart LR
     BP[build-poll<br/>every 2m] -->|GET status| API
   end
   subgraph P3[Phase 3: Outreach]
-    O[outreach<br/>every 15m] -->|Playwright| F[Contact form]
+    O[outreach<br/>every 5m] -->|Playwright| F[Contact form]
     O -->|SMTP fallback| E[Email]
   end
   S --> B
@@ -72,7 +72,8 @@ Each job takes a Postgres advisory lock, so the same job never runs twice at onc
 | `scrape`     | `*/10 * * * *`   | Phase 1b: crawl discovered sites for emails, contact forms, branding. |
 | `build`      | `*/5 * * * *`    | Phase 2: send qualified leads to the website builder.               |
 | `build-poll` | `*/2 * * * *`    | Phase 2: check pending builds for their demo URL.                   |
-| `outreach`   | `*/15 * * * *`   | Phase 3: submit the contact form, or fall back to email.            |
+| `outreach`   | `*/5 * * * *`    | Phase 3: submit the contact form, or fall back to email. 2 leads at once. |
+| `retry-failed` | `20 * * * *`   | Put failed leads back on their stage after 1, 2, 4, then every 7 days. |
 
 Schedules are defined in `src/lib/pipeline/registry.ts`. You can switch individual jobs off from the dashboard's Settings page (`jobsEnabled`). Scheduled runs respect that switch; manual runs ignore it.
 
@@ -89,7 +90,7 @@ Any stage can end in `failed` (retries exhausted; see lead.failedStage).
 `paused` and `suppressed` are set by a person or by the suppression list.
 ```
 
-A failed attempt backs off exponentially (5m, 20m, 80m). After 3 attempts the lead becomes `failed`. Locks older than 15 minutes are treated as abandoned.
+A failed attempt backs off exponentially (5m, 20m, 80m). After 3 attempts the lead becomes `failed`, and `retry-failed` puts it back on that stage after 1, 2, 4, then every 7 days. Failed is never final. Locks older than 15 minutes are treated as abandoned.
 
 ### Tables
 
