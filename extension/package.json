@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite build --watch",
-    "build": "vite build",
+    "build": "vite build && node scripts/pack.mjs",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/icons.mjs"
   },
