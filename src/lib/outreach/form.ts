@@ -104,8 +104,8 @@ export async function submitContactForm(
 }
 
 const PHONE_REJECTED = /phone|digit|area code|mobile|\btel\b/i;
-// ponytail: obviously fake but passes 10-digit NANP checks (area code can't start with 0/1).
-const PLACEHOLDER_PHONE = "2222222222";
+// ponytail: 555-01xx is reserved as fictional but passes NANP/libphonenumber checks (222 isn't a real area code).
+const PLACEHOLDER_PHONE = "2025550143";
 
 async function attempt(form: ContactForm, values: FormValues, opts: SubmitOptions): Promise<SubmitResult> {
   const dryRun = opts.dryRun ?? env.OUTREACH_DRY_RUN;
@@ -184,7 +184,7 @@ async function fillAndSubmitForm(
     return { ok: false, reason: "captcha", confirmationText: "Webflow Turnstile" };
   }
 
-  const filled = (await fillKnownFields(page, formEl, form.fields, values)) + (await fillMissingRequired(formEl, values));
+  const filled = (await fillKnownFields(page, formEl, form.fields, values)) + (await fillTheRest(formEl, values));
   if (filled === 0) return { ok: false, reason: "no_fields_filled" };
 
   if (dryRun) return { ok: true, reason: "dry_run", confirmationText: `Filled ${filled} field(s); not submitted (dry run)` };
@@ -215,6 +215,15 @@ async function locateForm(page: Page, form: ContactForm): Promise<Locator | null
   };
   const found = await find();
   if (found) return found;
+  // Lazy forms render after a late script, or (Duda) stay visibility:hidden until scrolled into view: scroll in steps.
+  await page
+    .evaluate("(async () => { for (let y = 0; y < document.body.scrollHeight && y < 40000; y += 600) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 200)); } })()")
+    .catch(() => {});
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(1_000);
+    const late = await find();
+    if (late) return late;
+  }
   // Popup forms (Elementor etc.) only appear once a "Get a quote" button opens them.
   const ctas = page.locator('button, [role=button], a[href^="#"], a[href=""], a:not([href])').filter({ hasText: POPUP_CTA });
   for (let i = 0; i < Math.min(await ctas.count().catch(() => 0), 6); i++) {
@@ -245,7 +254,11 @@ interface FieldMeta {
   label: string;
   required: boolean;
   value: string;
+  /** Honeypot: "leave this blank", tabindex -1, or parked off-screen. Filling it marks us as a bot. */
+  trap: boolean;
 }
+
+const HONEYPOT = /leave (this|it)?\s*(field )?(blank|empty)|if you are (a )?human|don('|’)?t fill|not a human|bot.?field|honeypot|ak_hp|apbct/i;
 
 /** Fill each scraped field by role. Returns how many were filled. */
 async function fillKnownFields(page: Page, formEl: Locator, fields: ContactFormField[], values: FormValues): Promise<number> {
@@ -283,13 +296,22 @@ async function checkHidden(el: Locator): Promise<boolean> {
   return el.check({ force: true, timeout: 3_000 }).then(() => true, () => false);
 }
 
-/** Fill visible required controls the scraper didn't list (or we couldn't match). Returns how many. */
-async function fillMissingRequired(formEl: Locator, values: FormValues): Promise<number> {
+/**
+ * Fill what the scraped fields left. Many sites check "required" in their own JS without marking it (Duda, Divi,
+ * Gravity radio groups, a "*" in the label), so: one pick in every choice group with nothing chosen, then a value in
+ * every visible empty control. Optional/promo fields and honeypots are left alone. Returns how many were filled.
+ */
+async function fillTheRest(formEl: Locator, values: FormValues): Promise<number> {
   let filled = 0;
-  const required = formEl.locator("input[required], textarea[required], select[required], [aria-required=true]");
-  const count = Math.min(await required.count(), 30);
+  for (const i of await choicesToPick(formEl)) {
+    await checkChoice(formEl.locator("input").nth(i)).catch(() => {});
+    filled++;
+  }
+  // A pick can reveal more fields ("Other, please specify"); they're visible by now.
+  const controls = formEl.locator("input, textarea, select, [aria-required=true]");
+  const count = Math.min(await controls.count(), 60);
   for (let i = 0; i < count; i++) {
-    const el = required.nth(i);
+    const el = controls.nth(i);
     if (!(await el.isVisible().catch(() => false))) continue;
     const meta = await readMeta(el).catch(() => null);
     if (!meta) continue;
@@ -302,10 +324,13 @@ async function fillMissingRequired(formEl: Locator, values: FormValues): Promise
       }
       continue;
     }
-    const isChoice = meta.type === "checkbox" || meta.type === "radio";
-    if (!isChoice && meta.value.trim() !== "") continue;
-    if (meta.type === "radio" && (await radioGroupChecked(el))) continue;
-    if (meta.type === "checkbox" && (await el.isChecked().catch(() => false))) continue;
+    if (meta.type === "checkbox") {
+      // A lone required box ("I accept the terms"); groups were handled above.
+      if (meta.required && !(await el.isChecked().catch(() => true)) && (await fillElement(el, meta, "consent", values, true).catch(() => false))) filled++;
+      continue;
+    }
+    if (meta.type === "radio" || meta.value.trim() !== "") continue;
+    if (!meta.required && /optional|promo|coupon|discount|referr?al code/i.test(meta.label)) continue;
     const role = inferRole(`${meta.label} ${meta.name}`, meta);
     if (await fillElement(el, meta, role, values, true).catch(() => false)) filled++;
     await pause(80, 200);
@@ -313,14 +338,42 @@ async function fillMissingRequired(formEl: Locator, values: FormValues): Promise
   return filled;
 }
 
-async function radioGroupChecked(el: Locator): Promise<boolean> {
-  return el
-    .evaluate((n) => {
-      const r = n as HTMLInputElement;
-      const scope = r.form ?? document;
-      return !!scope.querySelector(`input[type=radio][name="${CSS.escape(r.name)}"]:checked`);
+/**
+ * Indexes (in formEl's `input` list) of one option to pick per radio/checkbox group with nothing chosen.
+ * Groups: same name, else the nearest container holding several boxes. Consent/marketing boxes aren't groups.
+ * Prefers "Other / Not sure / General" options. No named inner functions: tsx would inject __name into the page.
+ */
+async function choicesToPick(formEl: Locator): Promise<number[]> {
+  return formEl
+    .evaluate((f) => {
+      const inputs = Array.from(f.querySelectorAll("input"));
+      const groups = new Map<string, number[]>();
+      const consent = /agree|consent|privacy|terms|subscribe|newsletter|sms|text message|marketing|updates|promotion/i;
+      inputs.forEach((e, i) => {
+        if (e.type !== "radio" && e.type !== "checkbox") return;
+        const label = `${e.labels?.[0]?.textContent ?? ""} ${e.closest("label")?.textContent ?? ""} ${e.name}`;
+        const seen = e.getClientRects().length > 0 || (e.labels?.[0]?.getClientRects().length ?? 0) > 0;
+        if (!seen || e.disabled || (e.type === "checkbox" && consent.test(label))) return;
+        const name = e.name.replace(/\[[^\]]*\]$/, "");
+        let key = e.type === "radio" || inputs.filter((o) => o.type === e.type && o.name.replace(/\[[^\]]*\]$/, "") === name).length > 1 ? `${e.type}:${name}` : "";
+        if (!key || !name) {
+          let box = e.parentElement;
+          while (box && box !== f && box.querySelectorAll(`input[type=${e.type}]`).length < 2) box = box.parentElement;
+          key = `${e.type}@${box ? Array.from(f.querySelectorAll("*")).indexOf(box) : -1}`;
+        }
+        groups.set(key, [...(groups.get(key) ?? []), i]);
+      });
+      const picks: number[] = [];
+      for (const [key, idx] of groups) {
+        if (key.startsWith("checkbox") && idx.length < 2) continue;
+        if (idx.some((i) => inputs[i].checked)) continue;
+        const text = idx.map((i) => `${inputs[i].labels?.[0]?.textContent ?? ""} ${inputs[i].closest("label")?.textContent ?? ""} ${inputs[i].value}`);
+        const best = text.findIndex((t) => /not sure|other|general|opt.?out|^\s*no\s*$/i.test(t));
+        picks.push(idx[best >= 0 ? best : 0]);
+      }
+      return picks;
     })
-    .catch(() => false);
+    .catch(() => []);
 }
 
 async function readMeta(el: Locator): Promise<FieldMeta> {
@@ -339,13 +392,16 @@ async function readMeta(el: Locator): Promise<FieldMeta> {
       label: label.replace(/\s+/g, " ").trim(),
       required: input.required || input.getAttribute("aria-required") === "true",
       value: "value" in input ? String(input.value ?? "") : "",
+      offscreen: input.tabIndex < 0 || input.getBoundingClientRect().right < 0 || input.getBoundingClientRect().bottom < -window.scrollY,
     };
-  });
+  }).then(({ offscreen, ...m }) => ({ ...m, trap: offscreen || HONEYPOT.test(`${m.label} ${m.name}`) }));
 }
 
 /** Guess a role from label/name text and input type. */
 export function inferRole(text: string, meta: Pick<FieldMeta, "tag" | "type">): ContactFormFieldRole {
   const t = text.toLowerCase();
+  // Before "tel": ZIP boxes are often type=tel, sometimes with only a "85201" placeholder.
+  if (looksLikeZip(t)) return "unknown";
   if (meta.type === "email" || /e-?mail/.test(t)) return "email";
   if (meta.type === "tel" || /phone|mobile|cell|tel\b|telephone/.test(t)) return "phone";
   if (meta.type === "checkbox" && /consent|agree|privacy|terms|gdpr|accept|permission/.test(t)) return "consent";
@@ -353,8 +409,8 @@ export function inferRole(text: string, meta: Pick<FieldMeta, "tag" | "type">): 
   if (/first.?name|fname|given/.test(t)) return "first_name";
   if (/last.?name|lname|surname|family/.test(t)) return "last_name";
   if (/company|business|organi[sz]ation/.test(t)) return "company";
-  // "Job Site Address", "Zip": not a website, and not ours to fill with real data.
-  if (/address|street|zip|postal|postcode/.test(t)) return "unknown";
+  // "Job Site Address", "City name": not a website or a name, and not ours to fill with real data.
+  if (/address|street|\bcity\b/.test(t)) return "unknown";
   if (meta.type === "url" || /web\s?site|\burl\b/.test(t)) return "website";
   if (/subject|topic|regarding/.test(t)) return "subject";
   if (/name/.test(t)) return "name";
@@ -376,15 +432,34 @@ function valueForRole(role: ContactFormFieldRole, values: FormValues): string | 
   }
 }
 
-/** A plausible answer for a required field we can't identify. */
-function fallbackValue(meta: FieldMeta, text: string, values: FormValues): string {
+function looksLikeZip(text: string): boolean {
+  // Label text comes first, so a "85201" placeholder leads even with the name/id appended.
+  return /\b(zip|postal|postcode)/.test(text) || /^\s*\d{5}(-\d{4})?(\s|$)/.test(text);
+}
+
+// ponytail: a real-format ZIP for leads whose address has none; a site checking its service area still refuses it.
+const PLACEHOLDER_ZIP = "10001";
+
+/** A plausible answer for a required field we can't identify. Exported for form.check.ts. */
+export function fallbackValue(meta: Pick<FieldMeta, "tag" | "type">, text: string, values: FormValues): string {
   const t = text.toLowerCase();
+  // "Anti-spam: what is 5 + 6?"
+  const sum = t.match(/(\d+)\s*(\+|plus|-|minus|x|×|\*|times)\s*(\d+)/);
+  if (sum && /what is|solve|sum|=|\?|spam|human|captcha/.test(t)) {
+    const [a, b] = [Number(sum[1]), Number(sum[3])];
+    return String(/\+|plus/.test(sum[2]) ? a + b : /-|minus/.test(sum[2]) ? a - b : a * b);
+  }
+  // A week out: "preferred start date" pickers often refuse today or the past.
+  const day = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  if (meta.type === "date") return day;
+  if (meta.type === "datetime-local") return `${day}T10:00`;
+  if (meta.type === "time") return "10:00";
   if (meta.type === "number") return "1";
-  if (meta.type === "date") return new Date().toISOString().slice(0, 10);
   if (meta.tag === "textarea") return values.message;
-  if (/zip|postal|postcode/.test(t) && values.zip) return values.zip;
+  if (looksLikeZip(t)) return values.zip ?? PLACEHOLDER_ZIP;
+  if (/\bdate\b/.test(t)) return `${day.slice(5, 7)}/${day.slice(8)}/${day.slice(0, 4)}`;
   if (/address|street|city/.test(t)) return "N/A";
-  if (/hear|refer|source|find us/.test(t)) return "Online search";
+  if (/hear|\brefer|source|find us/.test(t)) return "Online search";
   if (/service|interest|project|help/.test(t)) return "Website";
   if (/budget/.test(t)) return "N/A";
   return "N/A";
@@ -412,19 +487,44 @@ async function fillElement(
   }
   if (meta.tag === "select") return selectSensibleOption(el);
   if (meta.tag !== "input" && meta.tag !== "textarea") return false;
+  if (meta.trap) return false;
+  // The scraper calls a type=tel ZIP box "phone".
+  if (role === "phone" && looksLikeZip(meta.label.toLowerCase())) role = "unknown";
 
   const value = valueForRole(role, values) ?? (required ? fallbackValue(meta, `${meta.label} ${meta.name}`, values) : null);
   if (!value) return false;
 
   await el.click({ timeout: 3_000 }).catch(() => {});
-  if (value.length > 80 || meta.tag === "textarea") {
-    await el.fill(value, { timeout: 5_000 });
-  } else {
-    await el.fill("", { timeout: 5_000 });
-    await el.pressSequentially(value, { delay: 15 + Math.random() * 25 });
+  // Native date/time inputs take ISO values; typing digits into them scrambles the segments.
+  try {
+    if (value.length > 80 || meta.tag === "textarea" || /^(date|datetime-local|time|month)$/.test(meta.type)) {
+      await el.fill(value, { timeout: 5_000 });
+    } else {
+      await el.fill("", { timeout: 5_000 });
+      await el.pressSequentially(value, { delay: 15 + Math.random() * 25 });
+    }
+  } catch {
+    // Read-only date pickers (flatpickr goes read-only on focus): set below.
   }
-  // Some sites reformat (phone masks); make sure something landed.
-  if (!(await el.inputValue().catch(() => value))) await el.fill(value);
+  // Some sites reformat (phone masks) or refuse typing (date pickers); make sure something landed.
+  if (!(await el.inputValue().catch(() => value))) {
+    await el.fill(value, { timeout: 3_000 }).catch(() =>
+      el.evaluate((n, v) => {
+        const i = n as HTMLInputElement & { _flatpickr?: { setDate(d: string, fire: boolean): void } };
+        if (i._flatpickr) return i._flatpickr.setDate(v, true);
+        i.value = v;
+        i.dispatchEvent(new Event("input", { bubbles: true }));
+        i.dispatchEvent(new Event("change", { bubbles: true }));
+      }, value),
+    );
+  }
+  // A phone pattern that refuses "+92 …" (Divi, Shopify): digits only, then the US placeholder.
+  if (role === "phone") {
+    for (const next of [value.replace(/\D/g, ""), PLACEHOLDER_PHONE]) {
+      if (await el.evaluate((n) => (n as HTMLInputElement).checkValidity()).catch(() => true)) break;
+      await el.fill(next).catch(() => {});
+    }
+  }
   return true;
 }
 

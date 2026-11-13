@@ -1,0 +1,53 @@
+import "@/lib/load-env";
+import assert from "node:assert/strict";
+import { load } from "cheerio";
+import { detectContactForms, pickBestForm } from "@/lib/scraper/forms";
+import { closeBrowser, fallbackValue, submitContactForm, type FormValues } from "./form";
+
+// Fill traps seen on real failed leads: JS-only required fields (Duda/Divi), "*" labels, service checkbox groups,
+// Gravity radio groups, native date input, math anti-spam, a type=tel ZIP, a strict phone pattern, a visible honeypot.
+// The page only says "Thank you" when every one is handled; otherwise it names the first it caught.
+const html = `<!doctype html><body><form id="f" novalidate>
+  <label for="n">Name</label><input id="n" name="n">
+  <label for="e">Email</label><input id="e" name="e" type="email">
+  <label for="p">Phone</label><input id="p" name="p" type="tel" pattern="[0-9]{10,12}">
+  <label for="a">Street address *</label><input id="a">
+  <input id="z" type="tel" placeholder="85201">
+  <label for="s">Type of project</label><select id="s"><option value="">Select</option><option>Patio</option><option>Other</option></select>
+  <div><label><input type="checkbox" class="svc">Mowing</label><label><input type="checkbox" class="svc">Not sure</label></div>
+  <label><input type="radio" name="r" value="in">Opt-In</label><label><input type="radio" name="r" value="out">Opt-Out</label>
+  <label for="d">Preferred start</label><input id="d" type="date">
+  <label for="m">Anti-spam: what is 5 + 6?</label><input id="m">
+  <label for="h">If you are human, leave this field blank</label><input id="h">
+  <label><input type="checkbox" name="news">Subscribe to our newsletter</label>
+  <label for="msg">Message</label><textarea id="msg" name="msg"></textarea>
+  <button type="submit">Send</button>
+</form><p id="out"></p><script>
+document.getElementById("f").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const v = (id) => document.getElementById(id).value;
+  const err =
+    !v("a") ? "address" : !/^\\d{5}$/.test(v("z")) ? "zip " + v("z") : !v("s") ? "select" :
+    !document.querySelector(".svc:checked") ? "services" : !document.querySelector("[name=r]:checked") ? "radio" :
+    !/^\\d{4}-\\d{2}-\\d{2}$/.test(v("d")) ? "date " + v("d") : v("m") !== "11" ? "math " + v("m") :
+    v("h") ? "honeypot" : !document.getElementById("p").checkValidity() ? "phone " + v("p") :
+    document.querySelector("[name=news]").checked ? "newsletter" : "";
+  document.getElementById("out").textContent = err ? "Error: invalid " + err : "Thank you, message sent.";
+});
+</script></body>`;
+const pageUrl = `data:text/html,${encodeURIComponent(html)}`;
+const form = pickBestForm(detectContactForms(load(html), "https://example.com/contact"))!;
+
+const values: FormValues = {
+  name: "Hassan Kyne", firstName: "Hassan", lastName: "Kyne", email: "hello@kyne.dev", phone: "+92 348 0326113",
+  company: "Kyne.dev", website: "https://kyne.dev", subject: "Hi", message: "Hello there",
+};
+const res = await submitContactForm({ ...form, pageUrl }, values, { dryRun: false, confirmTimeoutMs: 5_000 });
+assert.equal(res.ok, true, `${res.reason}: ${res.confirmationText}`);
+
+assert.equal(fallbackValue({ tag: "input", type: "text" }, "Spam control: what is 7 + 2?", values), "9");
+assert.equal(fallbackValue({ tag: "input", type: "text" }, "Lot size 1-2 acres", values), "N/A");
+assert.match(fallbackValue({ tag: "input", type: "text" }, "Preferred Start Date *", values), /^\d{2}\/\d{2}\/\d{4}$/);
+
+await closeBrowser();
+console.log("form fill checks passed");
