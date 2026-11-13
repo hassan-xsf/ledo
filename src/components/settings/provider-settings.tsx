@@ -31,37 +31,27 @@ export function ProviderChoicesForm({ providers }: { providers: Settings["provid
             <option value="brave">Brave ($5/month credit)</option>
           </Select>
         </Field>
-        <Field label="Instagram profiles" htmlFor="p-ig" hint="Graph API is free (business/creator accounts only); Apify costs credits; direct is free but counts-only when rate limited">
+        <Field label="Instagram profiles" htmlFor="p-ig" hint="Graph API only finds business/creator accounts; direct is counts-only when rate limited">
           <Select id="p-ig" name="instagramProfiles" defaultValue={providers.instagramProfiles}>
+            <option value="custom">Own scraper (free)</option>
             <option value="graph">Instagram Graph API (free)</option>
             <option value="direct">Direct (free)</option>
-            <option value="apify">Apify</option>
           </Select>
         </Field>
         <Field label="Facebook Pages" htmlFor="p-fb">
           <Select id="p-fb" name="facebookPages" defaultValue={providers.facebookPages}>
+            <option value="custom">Own scraper (free)</option>
             <option value="direct">Direct (free)</option>
-            <option value="apify">Apify</option>
           </Select>
         </Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        {num("apifyMonthlyBudgetUsd", "Apify budget per account ($/month)", "Each token stops at this spend; the next one takes over", 0.5)}
         {num("searchMonthlyLimit", "Serper / Brave calls / month", "Search and Maps calls")}
         {num("serpapiMonthlyLimit", "SerpAPI calls / month", "Free plan is 250")}
         {num("directDelaySeconds", "Direct fetch delay (s)", "Between logged-out profile fetches")}
         {num("directDailyLimit", "Direct fetches / day", "Per platform")}
         {num("graphHourlyLimit", "Graph API lookups / hour", "Meta allows about 200")}
       </div>
-      <details>
-        <summary className="text-xs text-muted hover:text-fg">Apify actors (swap for cheaper community actors)</summary>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {text("apifyInstagramProfileActor", "Instagram profiles", "apify/instagram-profile-scraper ≈ $2.30 / 1k")}
-          {text("apifyInstagramHashtagActor", "Instagram hashtags")}
-          {text("apifyFacebookPagesActor", "Facebook Pages")}
-          {text("apifyAdLibraryActor", "Ad Library")}
-        </div>
-      </details>
       <div>
         <SubmitButton pendingLabel="Saving…">
           <Save />

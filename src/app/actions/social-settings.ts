@@ -82,7 +82,7 @@ export async function saveProviderSettings(_prev: ActionResult | null, fd: FormD
   if ("error" in parsed) return fail(parsed.error);
   const v = parsed.value as Settings["providers"];
   if (!["duckduckgo", "searxng", "serper", "serpapi", "brave"].includes(v.search)) return fail("Unknown search provider");
-  if (!["graph", "apify", "direct"].includes(v.instagramProfiles) || !["apify", "direct"].includes(v.facebookPages)) return fail("Unknown profile provider");
+  if (!["graph", "direct", "custom"].includes(v.instagramProfiles) || !["direct", "custom"].includes(v.facebookPages)) return fail("Unknown profile provider");
   try {
     await saveSetting("providers", v);
     refresh();

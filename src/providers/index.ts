@@ -80,13 +80,15 @@ export const PROVIDERS: ProviderInfo[] = [
     usageIds: ["brave"],
   },
   {
-    id: "apify",
-    name: "Apify",
-    usedFor: "Instagram profiles, comments, hashtags; Facebook Pages; Ad Library",
-    cost: "$5 free usage a month. Budget cap in settings below",
-    signup: "https://console.apify.com/sign-up",
-    keys: [{ name: "APIFY_TOKEN", label: "API tokens (comma separated, rotated)", secret: true }],
-    usageIds: ["apify"],
+    id: "scraper",
+    name: "Own scraper service",
+    usedFor: "Instagram profiles, hashtags; Facebook Pages; Ad Library",
+    cost: "Free, self-hosted on the VM (social-scrapper)",
+    keys: [
+      { name: "SCRAPER_SERVICE_URL", label: "Service URL (http://127.0.0.1:8790)", secret: false },
+      { name: "SCRAPER_SERVICE_TOKEN", label: "Bearer token", secret: true },
+    ],
+    usageIds: ["scraper"],
   },
   {
     id: "instagram_graph",
@@ -103,7 +105,7 @@ export const PROVIDERS: ProviderInfo[] = [
   {
     id: "direct",
     name: "Direct logged-out fetch",
-    usedFor: "Instagram profiles and Facebook Pages without Apify",
+    usedFor: "Instagram profiles and Facebook Pages, low volume",
     cost: "Free. Paced and capped per day; may get IP rate limited",
     keys: [],
     usageIds: ["instagram-direct", "facebook-direct"],

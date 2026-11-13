@@ -1,14 +1,14 @@
 import { getSetting } from "@/lib/settings";
 import type { SocialPost, SocialProfile } from "@/lib/types";
-import { runActor } from "./apify";
 import { BROWSER_UA, credential, ProviderLimitError, recordUsage, sleep, startOfDayUtc, usageSince } from "./config";
 import { arr, at, bool, isoDate, num, obj, str, usernames } from "./normalize";
+import { scraperCall, scraperProfiles } from "./scraper";
 
 /**
  * Instagram, public logged-out data only. Never uses an Instagram login.
  *
  *   graph   official Business Discovery API via your own IG business account (profiles only). Free.
- *   apify   settings.providers.apifyInstagram*Actor (profiles, hashtags)
+ *   custom  our own scraper service (src/providers/scraper.ts). Free.
  *   direct  instagram.com's public web_profile_info endpoint. Free, but rate
  *           limited per IP, so it is paced (directDelaySeconds) and capped
  *           (directDailyLimit). Works best from a home connection.
@@ -38,18 +38,7 @@ export async function instagramProfiles(handles: string[]): Promise<Map<string, 
     return out;
   }
 
-  if (providers.instagramProfiles === "apify") {
-    const items = await runActor(providers.apifyInstagramProfileActor, { usernames: handles }, {
-      operation: "instagram-profiles",
-      maxItems: handles.length,
-    });
-    for (const item of items) {
-      const p = profileFromApify(item);
-      if (p) out.set(p.handle, p);
-    }
-    for (const h of handles) if (!out.has(h)) out.set(h, null);
-    return out;
-  }
+  if (providers.instagramProfiles === "custom") return scraperProfiles("/instagram/profiles", "usernames", handles, "instagram-profiles");
 
   for (const [i, handle] of handles.entries()) {
     const today = await usageSince("instagram-direct", startOfDayUtc());
@@ -221,60 +210,13 @@ export function profileFromWeb(u: unknown): SocialProfile | null {
   };
 }
 
-/** apify/instagram-profile-scraper and look-alike actors. */
-export function profileFromApify(item: unknown): SocialProfile | null {
-  if (at(item, "edge_owner_to_timeline_media")) return profileFromWeb(item);
-  const handle = str(item, ["username", "userName", "ownerUsername"])?.toLowerCase();
-  // Actors return a stub ({ username, error }) for missing or restricted accounts.
-  if (!handle || str(item, ["error", "errorDescription"]) || num(item, ["followersCount", "followers"]) === undefined) return null;
-  const posts: SocialPost[] = arr(item, ["latestPosts", "posts"]).map((p) => ({
-    url: str(p, ["url"]) ?? (str(p, ["shortCode", "shortcode"]) ? `https://www.instagram.com/p/${str(p, ["shortCode", "shortcode"])}/` : undefined),
-    caption: str(p, ["caption"]),
-    imageUrl: str(p, ["displayUrl", "imageUrl", "thumbnailUrl"]),
-    timestamp: isoDate(at(p, "timestamp") ?? at(p, "takenAt")),
-    commentsCount: num(p, ["commentsCount"]),
-    likesCount: num(p, ["likesCount"]),
-    comments: arr(p, ["latestComments", "comments"])
-      .map((c) => (typeof c === "string" ? c : str(c, ["text"])))
-      .filter((t): t is string => !!t),
-    tagged: [
-      ...usernames(arr(p, ["taggedUsers"])),
-      ...usernames(arr(p, ["mentions"])),
-      ...usernames(arr(p, ["coauthorProducers"])),
-    ],
-  }));
-  return {
-    platform: "instagram",
-    handle,
-    displayName: str(item, ["fullName", "full_name"]),
-    bio: str(item, ["biography", "bio"]),
-    category: str(item, ["businessCategoryName", "categoryName", "category"]),
-    followers: num(item, ["followersCount", "followers"]),
-    following: num(item, ["followsCount", "followingCount", "following"]),
-    postsCount: num(item, ["postsCount", "mediaCount"]),
-    isBusiness: bool(item, ["isBusinessAccount", "isProfessionalAccount"]),
-    isPrivate: bool(item, ["private", "isPrivate"]),
-    profilePicUrl: str(item, ["profilePicUrlHD", "profilePicUrl"]),
-    externalUrls: [
-      ...arr(item, ["externalUrls"]).map((l) => (typeof l === "string" ? l : str(l, ["url"]))),
-      str(item, ["externalUrl"]),
-    ].filter((x): x is string => !!x),
-    businessEmail: str(item, ["businessEmail", "publicEmail", "email"]),
-    businessPhone: str(item, ["businessPhoneNumber", "publicPhoneNumber", "phone"]),
-    linkedPage: str(item, ["facebookPage", "fbPage"]),
-    posts,
-    related: usernames(arr(item, ["relatedProfiles"])),
-  };
-}
-
 /** Post owners for hashtags (without #). */
 export async function instagramHashtagOwners(hashtags: string[], limit: number): Promise<{ handle: string; text: string }[]> {
-  const { apifyInstagramHashtagActor } = await getSetting("providers");
-  const items = await runActor(apifyInstagramHashtagActor, { hashtags, resultsLimit: limit }, {
-    operation: "instagram-hashtag",
-    maxItems: limit,
-  });
-  return items
-    .map((i) => ({ handle: str(i, ["ownerUsername", "owner.username"])?.toLowerCase() ?? "", text: str(i, ["caption"]) ?? "" }))
-    .filter((c) => c.handle);
+  const out: { handle: string; text: string }[] = [];
+  for (const hashtag of hashtags) {
+    const { items } = await scraperCall<{ items: { handle: string; text: string }[] }>(
+      "/instagram/hashtag", { hashtag, limit }, "instagram-hashtag", (r) => r.items?.length ?? 0);
+    out.push(...(items ?? []));
+  }
+  return out.filter((c) => c.handle);
 }

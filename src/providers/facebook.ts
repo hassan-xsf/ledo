@@ -1,16 +1,16 @@
 import * as cheerio from "cheerio";
 import { getSetting } from "@/lib/settings";
 import type { SocialProfile } from "@/lib/types";
-import { runActor } from "./apify";
 import { BROWSER_UA, ProviderLimitError, recordUsage, sleep, startOfDayUtc, usageSince } from "./config";
-import { arr, num, parseCount, str } from "./normalize";
+import { parseCount } from "./normalize";
+import { scraperCall, scraperProfiles } from "./scraper";
 
 /**
  * Facebook Pages and the Ad Library, public logged-out data only.
  *
- *   apify   settings.providers.apifyFacebookPagesActor / apifyAdLibraryActor
+ *   custom  our own scraper service (src/providers/scraper.ts). Free.
  *   direct  the Page's public HTML (title, description, likes, links, emails).
- *           Free; Ad Library always needs Apify.
+ *           Free. The Ad Library always uses the scraper service.
  */
 
 export function facebookUrl(handle: string): string {
@@ -42,19 +42,7 @@ export async function facebookPages(handles: string[]): Promise<Map<string, Soci
   const out = new Map<string, SocialProfile | null>();
   if (handles.length === 0) return out;
 
-  if (providers.facebookPages === "apify") {
-    const items = await runActor(
-      providers.apifyFacebookPagesActor,
-      { startUrls: handles.map((h) => ({ url: facebookUrl(h) })) },
-      { operation: "facebook-pages", maxItems: handles.length },
-    );
-    for (const item of items) {
-      const p = pageFromApify(item);
-      if (p) out.set(p.handle, p);
-    }
-    for (const h of handles) if (!out.has(h)) out.set(h, null);
-    return out;
-  }
+  if (providers.facebookPages === "custom") return scraperProfiles("/facebook/pages", "handles", handles, "facebook-pages");
 
   for (const [i, handle] of handles.entries()) {
     const today = await usageSince("facebook-direct", startOfDayUtc());
@@ -117,55 +105,9 @@ export function pageFromHtml(handle: string, html: string): SocialProfile | null
   };
 }
 
-export function pageFromApify(item: unknown): SocialProfile | null {
-  const url = str(item, ["facebookUrl", "pageUrl", "url", "inputUrl"]);
-  const handle = (url ? facebookHandle(url) : null) ?? str(item, ["pageName", "pageId"])?.toLowerCase();
-  if (!handle) return null;
-  const ig = arr(item, ["instagram"]).map((x) => str(x, ["username"]) ?? (typeof x === "string" ? x : undefined))[0];
-  return {
-    platform: "facebook",
-    handle,
-    displayName: str(item, ["title", "name", "pageName"]),
-    bio: [str(item, ["intro"]), ...arr(item, ["info"]).filter((x): x is string => typeof x === "string")].filter(Boolean).join("\n"),
-    category: arr(item, ["categories"]).filter((x): x is string => typeof x === "string").join(", ") || str(item, ["category"]),
-    followers: num(item, ["followers", "likes", "followersCount"]),
-    externalUrls: [...arr(item, ["websites"]).filter((x): x is string => typeof x === "string"), str(item, ["website"])].filter(
-      (x): x is string => !!x,
-    ),
-    businessEmail: str(item, ["email"]),
-    businessPhone: str(item, ["phone"]),
-    linkedPage: ig?.replace(/^@/, ""),
-    runningAds: /currently running ads/i.test(str(item, ["ad_status", "adStatus"]) ?? "") || undefined,
-    profilePicUrl: str(item, ["profilePictureUrl", "profilePhoto"]),
-    posts: [],
-    related: [],
-  };
-}
-
 /** Pages running active ads for the keyword, any button (Learn more, Get quote, Call, Send message...). One entry per page. */
 export async function adLibraryAdvertisers(keyword: string, country: string, limit: number): Promise<{ handle: string; text: string }[]> {
-  const { apifyAdLibraryActor } = await getSetting("providers");
-  const params = new URLSearchParams({
-    active_status: "active",
-    ad_type: "all",
-    country: country.toUpperCase(),
-    q: keyword,
-    search_type: "keyword_unordered",
-    media_type: "all",
-  });
-  const items = await runActor(
-    apifyAdLibraryActor,
-    { urls: [{ url: `https://www.facebook.com/ads/library/?${params}` }], count: limit, "scrapePageAds.activeStatus": "active" },
-    { operation: "ad-library", maxItems: limit },
-  );
-  const out = new Map<string, string>();
-  for (const ad of items) {
-    const cta = str(ad, ["snapshot.cta_text", "ctaText", "snapshot.cta_type", "ctaType", "cta_type"]) ?? "no button";
-    const pageUrl = str(ad, ["snapshot.page_profile_uri", "pageProfileUri", "page_profile_uri"]);
-    const handle = (pageUrl ? facebookHandle(pageUrl) : null) ?? str(ad, ["page_id", "pageId", "snapshot.page_id"]);
-    if (!handle || out.has(handle)) continue;
-    const body = str(ad, ["snapshot.body.text", "snapshot.body.markup.__html", "adText"]) ?? "";
-    out.set(handle, `Ad (${cta}): ${body.slice(0, 300)}`);
-  }
-  return [...out].map(([handle, text]) => ({ handle, text }));
+  const { items } = await scraperCall<{ items: { handle: string; text: string }[] }>(
+    "/facebook/ads", { keyword, country: country.toUpperCase(), limit }, "ad-library", (r) => r.items?.length ?? 0);
+  return (items ?? []).filter((i) => i.handle);
 }

@@ -193,18 +193,11 @@ Happy to change anything or set it up on your own name.
   providers: {
     /** Web search runs here first, then falls back through the other configured engines. */
     search: "searxng" as "duckduckgo" | "searxng" | "serper" | "serpapi" | "brave",
-    /** Instagram profiles: graph (free official Business Discovery, business/creator accounts only), apify (paid credits) or direct (free logged-out fetch, low volume). */
-    instagramProfiles: "apify" as "graph" | "apify" | "direct",
+    /** Instagram profiles: custom (own scraper service), graph (free official Business Discovery, business/creator accounts only) or direct (free logged-out fetch, low volume). */
+    instagramProfiles: "custom" as "graph" | "direct" | "custom",
     /** Business Discovery calls per rolling hour (Meta allows ~200 per token). */
     graphHourlyLimit: 180,
-    facebookPages: "direct" as "apify" | "direct",
-    /** Apify actor ids. Swap for cheaper community actors; output is normalised loosely. */
-    apifyInstagramProfileActor: "apify/instagram-profile-scraper",
-    apifyInstagramHashtagActor: "apify/instagram-hashtag-scraper",
-    apifyFacebookPagesActor: "apify/facebook-pages-scraper",
-    apifyAdLibraryActor: "curious_coder/facebook-ads-library-scraper",
-    /** Jobs stop calling Apify once this month's spend reaches it. Free plan = $5/month. */
-    apifyMonthlyBudgetUsd: 4.5,
+    facebookPages: "custom" as "direct" | "custom",
     /** Serper / Brave calls per calendar month (web + Maps). Serper Maps is paced to last the whole month. 2 Serper keys = 5,000. */
     searchMonthlyLimit: 5000,
     /** SerpAPI free plan = 250 searches/month (search + Maps). */

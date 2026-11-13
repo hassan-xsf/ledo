@@ -70,7 +70,7 @@ export async function runSocialEnrichJob(opts: JobOptions = {}): Promise<JobResu
       }
       await transitionSocial(lead, "enriched", {
         message: p.partial
-          ? `Counts only (${p.followers ?? "?"} followers); bio taken from the search snippet. Use Apify for posts and comments`
+          ? `Counts only (${p.followers ?? "?"} followers); bio taken from the search snippet. Use the own scraper for posts`
           : `Profile fetched: ${p.followers ?? "?"} followers, ${p.posts.length} recent posts`,
         patch: profilePatch(p, lead, cfg),
       });

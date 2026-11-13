@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { socialSources, type SocialSource } from "@/db/schema";
 import type { JobOptions, JobResult, SocialPlatform } from "@/lib/types";
-import { apifyUnavailable } from "@/providers/apify";
+import { scraperUnavailable } from "@/providers/scraper";
 import { ProviderLimitError } from "@/providers/config";
 import { adLibraryAdvertisers, facebookHandle } from "@/providers/facebook";
 import { instagramHashtagOwners, instagramProfiles } from "@/providers/instagram";
@@ -119,8 +119,8 @@ async function runSearchSource(source: SocialSource): Promise<SourceRun> {
 }
 
 async function runHashtagSource(source: SocialSource): Promise<SourceRun> {
-  const reason = await apifyUnavailable();
-  if (reason) throw new ProviderLimitError(`Hashtag sources need Apify: ${reason}`);
+  const reason = await scraperUnavailable();
+  if (reason) throw new ProviderLimitError(`Hashtag sources need the scraper service: ${reason}`);
   const index = source.cursor.index % source.keywords.length;
   const tag = source.keywords[index].replace(/^#/, "");
   const owners = await instagramHashtagOwners([tag], source.maxPerRun * 2);
@@ -131,8 +131,8 @@ async function runHashtagSource(source: SocialSource): Promise<SourceRun> {
 }
 
 async function runAdLibrarySource(source: SocialSource): Promise<SourceRun> {
-  const reason = await apifyUnavailable();
-  if (reason) throw new ProviderLimitError(`Ad Library sources need Apify: ${reason}`);
+  const reason = await scraperUnavailable();
+  if (reason) throw new ProviderLimitError(`Ad Library sources need the scraper service: ${reason}`);
   if (!source.country) throw new Error("Ad Library sources need a country");
   const index = source.cursor.index % source.keywords.length;
   const keyword = source.keywords[index];
@@ -150,7 +150,7 @@ async function runAdLibrarySource(source: SocialSource): Promise<SourceRun> {
   return { inserted, cursor: { index: index + 1, page: 0 }, note: `"${keyword}": ${pages.length} advertisers` };
 }
 
-/** Supplier / big niche accounts: who they tag. (No commenter scraping: a separate paid Apify actor.) */
+/** Supplier / big niche accounts: who they tag. (No commenter scraping.) */
 async function runAccountsSource(source: SocialSource): Promise<SourceRun> {
   if (source.platform !== "instagram") throw new Error("Account sources support Instagram only");
   const index = source.cursor.index % source.accounts.length;

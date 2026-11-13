@@ -28,19 +28,19 @@ const TYPE_HELP: Record<SocialSourceType, { label: string; help: string; keyword
     label: "Hashtags",
     help: "Owners of recent posts under these hashtags (Instagram).",
     keywords: "Hashtags without #, e.g. lawnsuits, homebakerylahore",
-    cost: "Apify credits per post",
+    cost: "Free (own scraper)",
   },
   ad_library: {
     label: "Ad Library",
     help: 'Pages running ads with a "Send message" / WhatsApp button: they pay to get buyers into DMs.',
     keywords: "Ad keywords, e.g. lawn suits, customised cakes",
-    cost: "Apify credits per ad",
+    cost: "Free (own scraper)",
   },
   accounts: {
     label: "Supplier / big accounts",
     help: "Who wholesalers, fabric/packaging/print suppliers or big niche accounts tag in their posts. The densest list of real small sellers.",
     keywords: "",
-    cost: "Tags: free with the profile fetch. Commenters: Apify credits",
+    cost: "Free with the profile fetch",
   },
 };
 
