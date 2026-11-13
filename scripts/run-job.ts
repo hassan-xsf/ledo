@@ -1,5 +1,5 @@
 import "@/lib/load-env";
-import { db } from "@/db";
+import { db, pgLocks } from "@/db";
 import { closeBrowser } from "@/lib/outreach/form";
 import { runJob, type RunJobOutcome } from "@/lib/pipeline/run-job";
 import { JOB_NAMES, type JobName, type JobOptions } from "@/lib/types";
@@ -76,6 +76,6 @@ main()
   })
   .then(async (code) => {
     await closeBrowser().catch(() => undefined);
-    await db.$client.end({ timeout: 5 }).catch(() => undefined);
+    await Promise.all([db.$client.end({ timeout: 5 }), pgLocks.end({ timeout: 5 })]).catch(() => undefined);
     process.exit(code);
   });

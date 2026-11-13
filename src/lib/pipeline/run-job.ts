@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { db, pg } from "@/db";
+import { db, pgLocks } from "@/db";
 import { jobRuns } from "@/db/schema";
 import { getSetting } from "@/lib/settings";
 import { JOB_NAMES, type JobName, type JobOptions, type JobStatus } from "@/lib/types";
@@ -36,7 +36,7 @@ export async function runJob(
 
   // Session-level lock: take and release it on the same reserved connection, not the pool.
   const lockKey = 7_100 + JOB_NAMES.indexOf(name);
-  const conn = await pg.reserve();
+  const conn = await pgLocks.reserve();
   const [{ locked }] = await conn<{ locked: boolean }[]>`select pg_try_advisory_lock(${lockKey}) as locked`;
   if (!locked) {
     conn.release();

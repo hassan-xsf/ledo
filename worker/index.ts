@@ -1,6 +1,6 @@
 import "@/lib/load-env";
 import cron, { type ScheduledTask } from "node-cron";
-import { db } from "@/db";
+import { db, pgLocks } from "@/db";
 import { env } from "@/lib/env";
 import { stopOutreach } from "@/lib/outreach";
 import { closeBrowser } from "@/lib/outreach/form";
@@ -120,7 +120,7 @@ async function closeResources() {
   } catch (err) {
     log(`closeBrowser failed: ${describeError(err)}`);
   }
-  await db.$client.end({ timeout: 5 });
+  await Promise.all([db.$client.end({ timeout: 5 }), pgLocks.end({ timeout: 5 })]);
 }
 
 async function shutdown(signal: string) {
