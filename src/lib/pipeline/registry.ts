@@ -101,7 +101,7 @@ export const JOBS: Record<JobName, JobDefinition> = {
   inbox: {
     name: "inbox",
     label: "Inbox",
-    description: "Read the outreach mailbox over IMAP: replies move leads to replied, bounces drop the address.",
+    description: "Read every outreach Gmail (MAILBOXES) over IMAP: replies move leads to replied, bounces drop the address.",
     schedule: "*/10 * * * *",
     run: runInboxJob,
   },

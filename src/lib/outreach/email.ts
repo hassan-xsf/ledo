@@ -14,9 +14,38 @@ export interface SendEmailInput {
 
 let transport: Transporter | null = null;
 
-/** True when SMTP_HOST is set. */
+/** A Gmail account used to send outreach and read its replies (SMTP + IMAP with one app password). */
+export interface Mailbox {
+  user: string;
+  pass: string;
+}
+
+/** MAILBOXES="a@gmail.com:app pass,b@gmail.com:app pass". Spaces in the app password are dropped. */
+export function mailboxes(): Mailbox[] {
+  return env.MAILBOXES.split(",")
+    .map((entry) => {
+      const i = entry.indexOf(":");
+      return { user: entry.slice(0, i).trim().toLowerCase(), pass: entry.slice(i + 1).replace(/\s+/g, "") };
+    })
+    .filter((m) => m.user.includes("@") && m.pass);
+}
+
+const mailboxTransports = new Map<string, Transporter>();
+// ponytail: in-memory round robin per process (web + worker each keep their own); count sends per mailbox if they drift.
+let nextMailbox = 0;
+
+function mailboxTransport(m: Mailbox): Transporter {
+  let t = mailboxTransports.get(m.user);
+  if (!t) {
+    t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: m, connectionTimeout: 20_000, socketTimeout: 30_000 });
+    mailboxTransports.set(m.user, t);
+  }
+  return t;
+}
+
+/** True when SMTP_HOST is set or MAILBOXES has an account. */
 export function smtpConfigured(): boolean {
-  return env.SMTP_HOST.trim() !== "";
+  return env.SMTP_HOST.trim() !== "" || mailboxes().length > 0;
 }
 
 /** Shared SMTP transport, created on first use. */
@@ -51,15 +80,32 @@ function unsubscribeHeaders(url: string | undefined): Record<string, string> {
 }
 
 /**
- * Send a plain-text email from MAIL_FROM and return the provider message id.
- * With OUTREACH_DRY_RUN nothing is sent and a fake "dry-run-…" id is returned.
+ * Send a plain-text email and return the provider message id. With MAILBOXES set it goes out from the next Gmail in
+ * turn (Reply-To that Gmail, so the inbox job sees the reply; a failing account passes to the next one), else from
+ * MAIL_FROM over SMTP_HOST. With OUTREACH_DRY_RUN nothing is sent and a fake "dry-run-…" id is returned.
  */
 export async function sendEmail(input: SendEmailInput, opts: { force?: boolean } = {}): Promise<string> {
   if (env.OUTREACH_DRY_RUN && !opts.force) return `dry-run-${randomUUID()}`;
-  const info = await getTransport().sendMail({
-    from: env.MAIL_FROM,
+  const boxes = mailboxes();
+  if (boxes.length === 0) return deliver(getTransport(), env.MAIL_FROM, input.replyTo, input);
+  const name = /^"?([^"<]+?)"?\s*</.exec(env.MAIL_FROM)?.[1] ?? "";
+  let lastError: unknown;
+  for (let i = 0; i < boxes.length; i++) {
+    const m = boxes[nextMailbox++ % boxes.length];
+    try {
+      return await deliver(mailboxTransport(m), name ? `"${name}" <${m.user}>` : m.user, m.user, input);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+async function deliver(t: Transporter, from: string, replyTo: string | undefined, input: SendEmailInput): Promise<string> {
+  const info = await t.sendMail({
+    from,
     to: input.to,
-    replyTo: input.replyTo,
+    replyTo,
     subject: input.subject,
     text: input.text,
     headers: { ...unsubscribeHeaders(input.unsubscribeUrl), ...input.headers },
@@ -78,12 +124,14 @@ export async function sendEmail(input: SendEmailInput, opts: { force?: boolean }
  */
 export async function sendTestEmail(to: string): Promise<{ ok: boolean; messageId?: string; error?: string }> {
   try {
-    await getTransport().verify();
+    const boxes = mailboxes();
+    if (boxes.length) await Promise.all(boxes.map((m) => mailboxTransport(m).verify()));
+    else await getTransport().verify();
     const messageId = await sendEmail(
       {
         to,
         subject: "Ledo SMTP test",
-        text: `This is a test email from Ledo.\n\nSMTP host: ${env.SMTP_HOST}:${env.SMTP_PORT}\nFrom: ${env.MAIL_FROM}\nSent: ${new Date().toISOString()}`,
+        text: `This is a test email from Ledo.\n\n${boxes.length ? `Mailboxes: ${boxes.map((m) => m.user).join(", ")}` : `SMTP host: ${env.SMTP_HOST}:${env.SMTP_PORT}\nFrom: ${env.MAIL_FROM}`}\nSent: ${new Date().toISOString()}`,
       },
       { force: true },
     );
@@ -97,4 +145,6 @@ export async function sendTestEmail(to: string): Promise<{ ok: boolean; messageI
 export function closeTransport() {
   transport?.close();
   transport = null;
+  for (const t of mailboxTransports.values()) t.close();
+  mailboxTransports.clear();
 }

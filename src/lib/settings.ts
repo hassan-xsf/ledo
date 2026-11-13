@@ -110,8 +110,8 @@ Thanks,
   jobsEnabled: Object.fromEntries(JOB_NAMES.map((j) => [j, true])) as Record<JobName, boolean>,
   /** Cron expression per job; empty = the registry default. The worker reloads these every minute. */
   schedules: {} as Partial<Record<JobName, string>>,
-  /** Inbox job cursor: last INBOX UID read, valid while the mailbox's UIDVALIDITY matches. */
-  inbox: { uidValidity: "", lastUid: 0 },
+  /** Inbox job cursor per mailbox: last INBOX UID read, valid while the mailbox's UIDVALIDITY matches. */
+  inbox: {} as Record<string, { uidValidity: string; lastUid: number }>,
 
   /** Qualification and pacing for Instagram / Facebook leads. */
   social: {

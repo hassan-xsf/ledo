@@ -34,12 +34,8 @@ const schema = z.object({
   SMTP_PASS: z.string().default(""),
   MAIL_FROM: z.string().default("Hassan from Kyne.dev <hello@kyne.dev>"),
   PLAYWRIGHT_HEADLESS: bool(true),
-  /** Outreach mailbox (the Reply-To address), read by the inbox job for replies and bounces. */
-  IMAP_HOST: z.string().default(""),
-  IMAP_PORT: z.coerce.number().default(993),
-  IMAP_SECURE: bool(true),
-  IMAP_USER: z.string().default(""),
-  IMAP_PASS: z.string().default(""),
+  /** Gmail accounts that send outreach and get read for replies: "a@gmail.com:app password,b@gmail.com:app password". */
+  MAILBOXES: z.string().default(""),
 
   AI_MOCK: bool(true),
   /** TheFreeLLM worker: POST {AI_ENDPOINT} { query, system, max_tokens, temperature }. Used instead of AI_BASE_URL when set. */

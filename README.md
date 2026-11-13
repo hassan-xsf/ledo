@@ -145,6 +145,7 @@ npm run worker                      # cron worker (separate terminal)
 | `OUTREACH_DRY_RUN` | **`true`** | `true` fills forms and renders emails but **never submits or sends**. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | (empty) / `587` / `false` | SMTP for the email fallback. |
 | `MAIL_FROM` | `Hassan from Kyne.dev <hello@kyne.dev>` | From address. |
+| `MAILBOXES` | (empty) | Gmail accounts for outreach email: `a@gmail.com:app password,b@gmail.com:app password`. When set, emails rotate across them (From and Reply-To = that Gmail, display name from `MAIL_FROM`) instead of `SMTP_HOST`, and the `inbox` job reads each one over IMAP for replies and bounces. |
 | `PLAYWRIGHT_HEADLESS` | `true` | Set to `false` to watch the browser fill forms locally. |
 | `AI_MOCK` | **`true`** | Use the built-in mock instead of the in-house model. Set to `false` once `AI_BASE_URL` is filled. |
 | `AI_BASE_URL` | (empty) | OpenAI-compatible base URL, e.g. `http://ai.internal:8000/v1`. Ledo calls `{AI_BASE_URL}/chat/completions`. |

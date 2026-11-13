@@ -3,7 +3,7 @@ import { ImapFlow, type FetchMessageObject, type MailboxObject, type MessageStru
 import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
-import { addressOf } from "@/lib/outreach/email";
+import { addressOf, mailboxes, type Mailbox } from "@/lib/outreach/email";
 import { logEvent, transitionLead } from "@/lib/pipeline/leads";
 import { getSetting, saveSetting } from "@/lib/settings";
 import type { JobOptions, JobResult, LeadStatus } from "@/lib/types";
@@ -190,34 +190,46 @@ async function handle(client: ImapFlow, msg: FetchMessageObject, ours: Set<strin
   return "replies";
 }
 
-/** inbox: read new INBOX mail (read-only, nothing marked or deleted) for replies and bounces. */
+/** inbox: read new mail in every MAILBOXES Gmail (read-only, nothing marked or deleted) for replies and bounces. */
 export async function runInboxJob(_opts: JobOptions = {}): Promise<JobResult> {
-  if (!env.IMAP_HOST || !env.IMAP_USER || !env.IMAP_PASS) {
-    return { processed: 0, succeeded: 0, failed: 0, message: "IMAP not configured (set IMAP_HOST, IMAP_USER, IMAP_PASS)" };
-  }
+  const boxes = mailboxes();
+  if (boxes.length === 0) return { processed: 0, succeeded: 0, failed: 0, message: "No mailboxes (set MAILBOXES)" };
   const sender = await getSetting("sender");
-  const ours = new Set([env.IMAP_USER, sender.email, addressOf(env.MAIL_FROM)].map((a) => a.trim().toLowerCase()).filter(Boolean));
+  const ours = new Set([...boxes.map((m) => m.user), sender.email, addressOf(env.MAIL_FROM)].map((a) => a.trim().toLowerCase()).filter(Boolean));
   const result = { processed: 0, succeeded: 0, failed: 0 };
   const counts = { replies: 0, autoReplies: 0, bounces: 0 };
+  const errors: string[] = [];
+  for (const box of boxes) {
+    try {
+      await readMailbox(box, ours, result, counts);
+    } catch (err) {
+      errors.push(`${box.user}: ${err instanceof Error ? (err as { responseText?: string }).responseText ?? err.message : String(err)}`);
+    }
+  }
+  const message = `${result.processed} new message(s): ${counts.replies} replies, ${counts.bounces} bounces, ${counts.autoReplies} auto-replies`;
+  if (errors.length === boxes.length) throw new Error(errors.join("; "));
+  return { ...result, message: errors.length ? `${message}. Failed: ${errors.join("; ")}` : message };
+}
 
-  const client = new ImapFlow({
-    host: env.IMAP_HOST,
-    port: env.IMAP_PORT,
-    secure: env.IMAP_SECURE,
-    auth: { user: env.IMAP_USER, pass: env.IMAP_PASS },
-    logger: false,
-  });
+async function readMailbox(
+  box: Mailbox,
+  ours: Set<string>,
+  result: { processed: number; succeeded: number; failed: number },
+  counts: Record<NonNullable<Outcome>, number>,
+) {
+  const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: box, logger: false });
   await client.connect();
   try {
     const lock = await client.getMailboxLock("INBOX", { readOnly: true });
     try {
-      const box = client.mailbox as MailboxObject;
-      const validity = String(box.uidValidity);
-      const cursor = await getSetting("inbox");
-      const fresh = cursor.uidValidity === validity;
-      let lastUid = fresh ? cursor.lastUid : box.uidNext - 1;
+      const mb = client.mailbox as MailboxObject;
+      const validity = String(mb.uidValidity);
+      const cursors = await getSetting("inbox");
+      const cursor = cursors[box.user];
+      const fresh = cursor?.uidValidity === validity;
+      let lastUid = fresh ? cursor.lastUid : mb.uidNext - 1;
       const range = fresh
-        ? box.uidNext > cursor.lastUid + 1 ? `${cursor.lastUid + 1}:*` : null
+        ? mb.uidNext > cursor.lastUid + 1 ? `${cursor.lastUid + 1}:*` : null
         : (await client.search({ since: new Date(Date.now() - FIRST_RUN_DAYS * 86_400_000) }, { uid: true })) || null;
       const messages = range && range.length
         ? await client.fetchAll(range, { uid: true, envelope: true, bodyStructure: true, source: { maxLength: SOURCE_BYTES } }, { uid: true })
@@ -234,18 +246,15 @@ export async function runInboxJob(_opts: JobOptions = {}): Promise<JobResult> {
           }
         } catch (err) {
           result.failed++;
-          console.warn(`[inbox] uid ${msg.uid}: ${err instanceof Error ? err.message : String(err)}`);
+          console.warn(`[inbox] ${box.user} uid ${msg.uid}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      await saveSetting("inbox", { uidValidity: validity, lastUid });
+      // Re-read so two mailboxes don't overwrite each other's cursor.
+      await saveSetting("inbox", { ...(await getSetting("inbox")), [box.user]: { uidValidity: validity, lastUid } });
     } finally {
       lock.release();
     }
   } finally {
     await client.logout().catch(() => {});
   }
-  return {
-    ...result,
-    message: `${result.processed} new message(s): ${counts.replies} replies, ${counts.bounces} bounces, ${counts.autoReplies} auto-replies`,
-  };
 }

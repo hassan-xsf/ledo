@@ -44,6 +44,10 @@ another can't keep up, so it needs parallel sends as well as bigger numbers.
 
 ## Email deliverability
 
+- [x] **Gmail mailboxes (2026-11-13):** `MAILBOXES` in `.env` sends outreach from a rotation of Gmail accounts and the
+      `inbox` job reads their replies/bounces over IMAP (Zoho free has no IMAP). New Gmails: keep `dailyEmailCap`
+      at ~10 per account at first and raise it slowly.
+
 Already fine: SPF, DKIM and DMARC on kyne.dev; plain-text emails; List-Unsubscribe
 header; contact forms tried before email; sends spread out (5 every 15 min, 9:00-17:00).
 
