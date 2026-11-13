@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { ChevronRight, Inbox, RefreshCw, Search, Users } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronRight, Inbox, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { call } from "../api";
 import { IN_PROGRESS, type LeadCard } from "../types";
-import { Avatar, ErrorBox, IconButton, PlatformIcon, Skeleton, StagePill, cx, fmtFollowers, inputCls, leadPlatform } from "./ui";
+import { Avatar, Button, ErrorBox, IconButton, PlatformIcon, Skeleton, StagePill, cx, fmtFollowers, inputCls, leadPlatform, useToast } from "./ui";
 
 export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; onOpen: (l: LeadCard) => void }) {
   const [q, setQ] = useState("");
@@ -10,6 +10,26 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [removing, setRemoving] = useState<LeadCard | null>(null);
+  const [busy, setBusy] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const toast = useToast();
+
+  const ask = (l: LeadCard) => (setRemoving(l), dialog.current?.showModal());
+  const remove = async () => {
+    if (!removing) return;
+    setBusy(true);
+    try {
+      await call(`/api/ext/leads/${removing.kind}/${removing.id}`, { method: "DELETE" });
+      setItems((xs) => xs?.filter((x) => !(x.kind === removing.kind && x.id === removing.id)) ?? null);
+      toast(`Removed ${removing.name}`);
+      dialog.current?.close();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let stale = false;
@@ -75,12 +95,34 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
       ) : (
         <ul className="animate-fade-in divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-surface">
           {items?.map((l) => (
-            <li key={`${l.kind}:${l.id}`}>
+            <li key={`${l.kind}:${l.id}`} className="flex items-center">
               <Row lead={l} onClick={() => onOpen(l)} />
+              {tab === "mine" && !["contacted", "replied", "closed"].includes(l.stage) && (
+                <IconButton aria-label={`Remove ${l.name}`} title="Remove" onClick={() => ask(l)} className="mr-1.5 shrink-0 hover:text-tone-red">
+                  <Trash2 className="h-4 w-4" />
+                </IconButton>
+              )}
             </li>
           ))}
         </ul>
       )}
+
+      <dialog
+        ref={dialog}
+        onClose={() => setRemoving(null)}
+        className="w-[calc(100%-2rem)] max-w-sm rounded-lg border border-border-strong bg-surface p-4 text-fg shadow-pop backdrop:bg-black/50"
+      >
+        <p className="text-[14px] font-medium">Remove {removing?.name}?</p>
+        <p className="mt-1 text-[13px] text-muted">The lead and its demo record are deleted. This can't be undone.</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => dialog.current?.close()} disabled={busy}>
+            Cancel
+          </Button>
+          <Button onClick={remove} loading={busy} className="border-tone-red/40 text-tone-red hover:border-tone-red/60">
+            Remove
+          </Button>
+        </div>
+      </dialog>
     </div>
   );
 }
@@ -89,7 +131,7 @@ function Row({ lead, onClick }: { lead: LeadCard; onClick: () => void }) {
   const followers = fmtFollowers(lead.followers);
   const sub = lead.kind === "website" ? lead.domain : lead.handle ? `@${lead.handle}` : undefined;
   return (
-    <button onClick={onClick} className="group flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-surface-2">
+    <button onClick={onClick} className="group flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-surface-2">
       <div className="relative">
         <Avatar name={lead.name} />
         {lead.draftReady && <span title="Draft ready" className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-surface" />}

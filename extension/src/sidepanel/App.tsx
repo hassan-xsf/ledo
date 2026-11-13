@@ -188,10 +188,10 @@ function DisabledState() {
 
 type Tab = "page" | "queue" | "forms" | "mine";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
-  { id: "page", label: "This page", icon: <Sparkles className="h-3.5 w-3.5" /> },
-  { id: "queue", label: "Queue", icon: <Inbox className="h-3.5 w-3.5" /> },
-  { id: "forms", label: "Forms", icon: <ClipboardPen className="h-3.5 w-3.5" /> },
-  { id: "mine", label: "Mine", icon: <UserRound className="h-3.5 w-3.5" /> },
+  { id: "page", label: "This page", icon: <Sparkles className="h-[18px] w-[18px]" /> },
+  { id: "queue", label: "Queue", icon: <Inbox className="h-[18px] w-[18px]" /> },
+  { id: "forms", label: "Forms", icon: <ClipboardPen className="h-[18px] w-[18px]" /> },
+  { id: "mine", label: "Mine", icon: <UserRound className="h-[18px] w-[18px]" /> },
 ];
 
 function Main() {
@@ -225,22 +225,24 @@ function Main() {
 
   return (
     <>
-      <nav className="sticky top-12 z-20 border-b border-border bg-bg/85 px-3 py-2 backdrop-blur">
-        <div className="grid grid-cols-4 gap-1 rounded-lg bg-surface p-1 ring-1 ring-border">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={cx(
-                "flex h-7 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-all",
-                tab === t.id ? "bg-surface-3 text-fg shadow-panel" : "text-muted hover:text-fg",
-              )}
-            >
-              {t.icon}
-              {t.label}
-            </button>
-          ))}
-        </div>
+      <nav role="tablist" aria-label="Sections" className="sticky top-12 z-20 flex overflow-x-auto border-b border-border bg-bg/85 px-1.5 backdrop-blur">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-label={t.label}
+            title={t.label}
+            onClick={() => setTab(t.id)}
+            className={cx(
+              "relative flex h-10 min-w-11 flex-1 items-center justify-center transition-colors",
+              "after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:transition-colors",
+              tab === t.id ? "text-accent after:bg-accent" : "text-subtle after:bg-transparent hover:text-fg",
+            )}
+          >
+            <span className={cx("flex h-8 w-8 items-center justify-center rounded-md transition-colors", tab === t.id ? "bg-accent/10" : "hover:bg-surface-2")}>{t.icon}</span>
+          </button>
+        ))}
       </nav>
       <main className="flex-1 p-3">
         {!me ? (

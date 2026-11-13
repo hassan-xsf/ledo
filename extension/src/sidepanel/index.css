@@ -30,6 +30,8 @@
 }
 
 @layer base {
+  /* Bundled: extension pages can't use next/font, so ship the same Inter the dashboard uses. */
+  @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/fonts/inter.woff2") format("woff2"); }
   html { background: rgb(var(--bg)); }
   body { @apply min-h-screen min-w-[300px] bg-bg font-sans text-[14px] leading-6 text-fg antialiased; }
   ::selection { background: rgb(var(--accent) / 0.35); }

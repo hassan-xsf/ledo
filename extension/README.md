@@ -5,7 +5,7 @@
 3. The header switch turns Ledo mode on/off (off = no page reading, no API calls).
 
 - **This page**: lead status, demo link, Copy message / Mark sent for the open business; or **Recreate website** if it isn't a lead yet.
-- **Queue**: demos ready that nobody has contacted. Click a row to open that business.
+- **Queue**: Instagram / Facebook demos ready that nobody has messaged yet (website leads are sent by the bot). Click a row to open that business.
 - **Forms**: contact forms the bot can't send (captcha, repeated failures). Click one, then **Fill**, solve the captcha, press their Send, **Mark sent**.
 - **Mine**: leads you recreated, with live build progress.
 

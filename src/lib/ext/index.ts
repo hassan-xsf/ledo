@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { draftOutreach, formValuesFor, sentToday, type FormValues } from "@/lib/outreach";
 import { isSuppressed, logEvent, normalizeDomain, transitionLead } from "@/lib/pipeline/leads";
 import { scrapeSite } from "@/lib/scraper";
+import { accounts } from "@/lib/session";
 import { getSettings, nicheNames, type Settings } from "@/lib/settings";
 import { runSocialBuildJob } from "@/lib/social/build";
 import { aiDraft, renderSocial, runSocialDraftJob } from "@/lib/social/draft";
@@ -573,6 +574,18 @@ export const sentSchema = z.object({
 
 type Fail = { ok: false; status: number; error: string };
 
+/** Interns sign as themselves ("areeba" -> "Areeba"); the admin keeps the sender profile's name. */
+export function signerName(user: string, profileName: string): string {
+  if (accounts().find((a) => a.user === user)?.role === "admin") return profileName;
+  return user.charAt(0).toUpperCase() + user.slice(1);
+}
+
+/** Swap the profile's name for the signer's everywhere in the copy: covers templates, AI drafts and cached drafts alike. */
+export function signAs(text: string, profileName: string, name: string): string {
+  if (!profileName.trim() || profileName === name) return text;
+  return text.replace(new RegExp(`\\b${profileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"), name);
+}
+
 export async function draftFor(
   kind: "website" | "social",
   id: number,
@@ -580,6 +593,20 @@ export async function draftFor(
   opts: z.infer<typeof draftSchema>,
 ): Promise<{ ok: true; text: string; channel: string; subject?: string } | Fail> {
   const settings = await getSettings();
+  const res = await draftRaw(kind, id, user, opts, settings);
+  if (!res.ok) return res;
+  const from = settings.sender.name;
+  const name = signerName(user, from);
+  return { ...res, text: signAs(res.text, from, name), subject: res.subject && signAs(res.subject, from, name) };
+}
+
+async function draftRaw(
+  kind: "website" | "social",
+  id: number,
+  user: string,
+  opts: z.infer<typeof draftSchema>,
+  settings: Settings,
+): Promise<{ ok: true; text: string; channel: string; subject?: string } | Fail> {
   if (kind === "website") {
     const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
     if (!l) return { ok: false, status: 404, error: "Lead not found" };
@@ -692,13 +719,23 @@ export async function queue(tab: QueueTab, user: string, q: string, claimMinutes
     return { items: [...s.map(socialCard), ...w.map(websiteCard)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50) };
   }
 
+  // Social leads only: website leads are contacted by the outreach bot (form/email), and the ones it can't send
+  // are in Forms. Listing them here too let a person message a business the bot was about to contact.
   const free = or(isNull(socialLeads.claimedBy), eq(socialLeads.claimedBy, user), sql`${socialLeads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
-  const [s, w] = await Promise.all([
-    db.select().from(socialLeads).where(and(inArray(socialLeads.status, ["ready", "demo_ready"]), free, socialQ)).orderBy(desc(socialLeads.demoReadyAt)).limit(50),
-    db.select().from(leads).where(and(eq(leads.status, "demo_ready"), isNull(leads.contactedAt), webQ)).orderBy(desc(leads.demoReadyAt)).limit(50),
-  ]);
-  const cards = [...s.map(socialCard), ...w.map(websiteCard)];
-  return { items: cards.sort((a, b) => Number(b.draftReady) - Number(a.draftReady)).slice(0, 50) };
+  const s = await db.select().from(socialLeads).where(and(inArray(socialLeads.status, ["ready", "demo_ready"]), free, socialQ)).orderBy(desc(socialLeads.demoReadyAt)).limit(50);
+  return { items: s.map(socialCard).sort((a, b) => Number(b.draftReady) - Number(a.draftReady)) };
+}
+
+/** Remove a lead the user added with the extension. Contacted ones stay so nobody messages them twice. */
+export async function removeMine(kind: "website" | "social", id: number, user: string): Promise<{ ok: true } | Fail> {
+  const card = await loadCard(kind, id);
+  if (!card) return { ok: false, status: 404, error: "Lead not found" };
+  if (["contacted", "replied", "closed"].includes(card.stage)) return { ok: false, status: 409, error: "Already contacted, can't remove" };
+  const deleted =
+    kind === "website"
+      ? await db.delete(leads).where(and(eq(leads.id, id), eq(leads.externalId, `extension:${user}`))).returning({ id: leads.id })
+      : await db.delete(socialLeads).where(and(eq(socialLeads.id, id), eq(socialLeads.foundVia, `extension · ${user}`))).returning({ id: socialLeads.id });
+  return deleted.length ? { ok: true } : { ok: false, status: 403, error: "You can only remove leads you added" };
 }
 
 // ---------- handoff forms ----------
@@ -731,7 +768,11 @@ export async function formFor(id: number, user: string): Promise<{ ok: true; for
     .returning({ id: leads.id });
   if (!claimed) return { ok: false, status: 409, error: `${heldByOther(l, user, minutes) ?? "Someone"} is already sending this form` };
   const copy = await draftOutreach(l, settings);
-  return { ok: true, form: l.contactForm, values: formValuesFor(l, settings, copy.form) };
+  const from = settings.sender.name;
+  const name = signerName(user, from);
+  const signed = { ...settings, sender: { ...settings.sender, name } };
+  const form = { ...copy.form, subject: signAs(copy.form.subject, from, name), body: signAs(copy.form.body, from, name) };
+  return { ok: true, form: l.contactForm, values: formValuesFor(l, signed, form) };
 }
 
 export const skipSchema = z.object({ reason: z.string().trim().min(1, "Say why").max(300) });

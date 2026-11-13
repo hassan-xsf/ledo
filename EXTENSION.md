@@ -143,7 +143,7 @@ Response: `{ ok, items: LeadCard[], note?: string }`. `note` explains why the li
 
 | Tab | Contents |
 |---|---|
-| `ready` | Leads with a demo that nobody has contacted yet, sorted with the ones that have a ready draft first |
+| `ready` | Instagram / Facebook leads with a demo that nobody has contacted yet, ready drafts first. Website leads are left to the outreach bot (and Forms). |
 | `forms` | `handoff` website leads that nobody else holds, oldest demo first. They need a person to send the contact form. |
 | `mine` | Leads this user created with the extension (the last 50), newest first |
 
