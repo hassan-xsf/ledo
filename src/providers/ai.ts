@@ -131,7 +131,12 @@ async function chat(
     const started = Date.now();
     try {
       if (env.AI_ENDPOINT) {
-        const content = await freeLlm(messages, opts);
+        // Out of quota or down: the second worker has its own free quotas.
+        const content = await freeLlm(env.AI_ENDPOINT, env.FREE_LLM_TOKEN, messages, opts).catch((err) => {
+          if (!env.AI_FALLBACK_ENDPOINT) throw err;
+          console.warn(`[ai] ${task} primary failed, trying fallback: ${err instanceof Error ? err.message : String(err)}`);
+          return freeLlm(env.AI_FALLBACK_ENDPOINT, env.AI_FALLBACK_TOKEN, messages, opts);
+        });
         console.log(`[ai] ${task} ok in ${Date.now() - started}ms`);
         return content;
       }
@@ -169,16 +174,16 @@ async function chat(
  * TheFreeLLM is single-turn, so a retry conversation (assistant reply +
  * correction) is folded into one query under the same system prompt.
  */
-async function freeLlm(messages: ChatMessage[], opts: { maxTokens?: number; temperature?: number }): Promise<string> {
+async function freeLlm(endpoint: string, token: string, messages: ChatMessage[], opts: { maxTokens?: number; temperature?: number }): Promise<string> {
   const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
   const turns = messages.filter((m) => m.role !== "system");
   const query =
     turns.length === 1
       ? turns[0].content
       : turns.map((m) => `${m.role === "user" ? "User" : "Your previous reply"}:\n${m.content}`).join("\n\n");
-  const res = await fetch(env.AI_ENDPOINT, {
+  const res = await fetch(endpoint, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${env.FREE_LLM_TOKEN}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify({ query, system, max_tokens: opts.maxTokens ?? 800, temperature: opts.temperature ?? 0.2 }),
     signal: AbortSignal.timeout(env.AI_TIMEOUT_MS),
   });

@@ -32,7 +32,7 @@ export const PROVIDERS: ProviderInfo[] = [
     usedFor: "Qualifying accounts (real seller? niche, products, prices), writing drafts, form help",
     cost: "Free: own Cloudflare worker rotating free Groq/Gemini/Mistral/... models",
     keys: [],
-    env: ["AI_ENDPOINT", "FREE_LLM_TOKEN", "AI_MOCK"],
+    env: ["AI_ENDPOINT", "FREE_LLM_TOKEN", "AI_FALLBACK_ENDPOINT", "AI_FALLBACK_TOKEN", "AI_MOCK"],
     usageIds: [],
   },
   {

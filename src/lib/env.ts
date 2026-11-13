@@ -41,6 +41,9 @@ const schema = z.object({
   /** TheFreeLLM worker: POST {AI_ENDPOINT} { query, system, max_tokens, temperature }. Used instead of AI_BASE_URL when set. */
   AI_ENDPOINT: z.string().default(""),
   FREE_LLM_TOKEN: z.string().default(""),
+  /** A second TheFreeLLM worker (own free quotas), tried when AI_ENDPOINT fails. */
+  AI_FALLBACK_ENDPOINT: z.string().default(""),
+  AI_FALLBACK_TOKEN: z.string().default(""),
   AI_BASE_URL: z.string().default(""),
   AI_API_KEY: z.string().default(""),
   AI_MODEL: z.string().default("default"),
