@@ -34,6 +34,19 @@
   --tone-red: 245 98 98;
   --tone-rose: 228 130 150;
   --tone-orange: 236 140 80;
+
+  /* Page scale. vh-based heights divide by this (see tailwind.config.ts). */
+  --zoom: 1;
+}
+
+/* UI is sized in px; scale it up on desktop like 125% browser zoom. */
+@media (min-width: 1280px) {
+  :root {
+    --zoom: 1.25;
+  }
+  html {
+    zoom: var(--zoom);
+  }
 }
 
 @layer base {

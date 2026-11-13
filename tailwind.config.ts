@@ -33,6 +33,9 @@ const config: Config = {
         sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
+      // vh is multiplied by html zoom, so undo it (--zoom in globals.css).
+      height: { screen: "calc(100vh / var(--zoom))" },
+      minHeight: { screen: "calc(100vh / var(--zoom))" },
       fontSize: {
         "2xs": ["0.6875rem", { lineHeight: "1rem" }],
       },

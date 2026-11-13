@@ -137,7 +137,7 @@ export default async function OutreachPage({ searchParams }: { searchParams: Pro
           />
         ) : (
           <>
-            <TableWrap className="max-h-[calc(100vh-14rem)] overflow-y-auto">
+            <TableWrap className="max-h-[calc(100vh/var(--zoom)_-_14rem)] overflow-y-auto">
               <table className="table-base min-w-[1000px]">
                 <thead>
                   <tr>

@@ -111,7 +111,7 @@ export function LeadsTable({
 
   return (
     <div>
-      <div className="max-h-[calc(100vh-15rem)] min-h-40 overflow-auto">
+      <div className="max-h-[calc(100vh/var(--zoom)_-_15rem)] min-h-40 overflow-auto">
         <table className="table-base min-w-[960px]">
           <thead>
             <tr>
