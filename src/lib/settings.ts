@@ -59,7 +59,7 @@ Thanks,
     /** Leads handled per job run. */
     scrapeBatch: 10,
     buildBatch: 5,
-    outreachBatch: 12,
+    outreachBatch: 10,
     /** Prefer the contact form over email when both exist. */
     preferForm: true,
     /** Let the scheduled outreach job submit contact forms / send emails on its own. Off = only a person's Send does. */

@@ -30,7 +30,7 @@ another can't keep up, so it needs parallel sends as well as bigger numbers.
 
 - [x] **Drop the wait for form-only leads.** (done 2026-11-13: emails keep a 20-40 s gap in `deliverEmail`) Each form goes to a different site, so it protects nothing.
       Keep a short gap (~20-40 s) only between emails.
-- [x] **Schedule every 5 min, `outreachBatch` ~12** (done 2026-11-13) (96 runs × ~11 = ~1000). `pacedCap` already spreads the
+- [x] **Schedule every 5 min, `outreachBatch` ~12** (done 2026-11-13: 10, since 2 run at once) (96 runs × ~11 = ~1000). `pacedCap` already spreads the
       daily cap across the window. The advisory lock skips a run if the last one is still going.
 - [x] **3-4 forms in parallel** (done 2026-11-13: `FORM_CONCURRENCY = 2`; watch the VM CPU) (separate browser contexts on the shared browser) so a batch of 12 fits in 5 min.
       Check the VM can take it (1 vCPU on the Oracle box; Chromium is the heavy part).
