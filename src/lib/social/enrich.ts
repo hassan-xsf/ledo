@@ -32,20 +32,30 @@ export async function runSocialEnrichJob(opts: JobOptions = {}): Promise<JobResu
     }
   }
 
-  let profiles = new Map<string, SocialProfile | null>();
-  try {
-    const ig = todo.filter((l) => l.platform === "instagram").map((l) => l.handle);
-    const fb = todo.filter((l) => l.platform === "facebook").map((l) => l.handle);
-    const [igMap, fbMap] = await Promise.all([instagramProfiles(ig), facebookPages(fb)]);
-    profiles = new Map([...[...igMap].map(([k, v]) => [`instagram:${k}`, v] as const), ...[...fbMap].map(([k, v]) => [`facebook:${k}`, v] as const)]);
-  } catch (err) {
-    await releaseSocial(todo.map((l) => l.id), err instanceof ProviderLimitError ? 60 : undefined);
-    if (err instanceof ProviderLimitError) return { ...result, message: err.message };
-    for (const lead of todo) await recordSocialFailure(lead, err);
-    return { ...result, processed: result.processed + todo.length, failed: todo.length };
+  // Platforms fail independently: a Facebook block must not discard paid Instagram results.
+  const profiles = new Map<string, SocialProfile | null>();
+  const fetchers = { instagram: instagramProfiles, facebook: facebookPages } as const;
+  const notes: string[] = [];
+  const ok: SocialLead[] = [];
+  for (const [platform, fetch] of Object.entries(fetchers)) {
+    const leads = todo.filter((l) => l.platform === platform);
+    if (leads.length === 0) continue;
+    try {
+      for (const [k, v] of await fetch(leads.map((l) => l.handle))) profiles.set(`${platform}:${k}`, v);
+      ok.push(...leads);
+    } catch (err) {
+      await releaseSocial(leads.map((l) => l.id), err instanceof ProviderLimitError ? 60 : undefined);
+      if (err instanceof ProviderLimitError) {
+        notes.push(`${platform}: ${err.message}`);
+        continue;
+      }
+      for (const lead of leads) await recordSocialFailure(lead, err);
+      result.processed += leads.length;
+      result.failed += leads.length;
+    }
   }
 
-  for (const lead of todo) {
+  for (const lead of ok) {
     const key = `${lead.platform}:${lead.handle}`;
     if (!profiles.has(key)) {
       await releaseSocial([lead.id], 60); // not fetched this run (rate limit / daily cap)
@@ -70,7 +80,7 @@ export async function runSocialEnrichJob(opts: JobOptions = {}): Promise<JobResu
       await recordSocialFailure(lead, err);
     }
   }
-  return result;
+  return notes.length ? { ...result, message: notes.join("; ") } : result;
 }
 
 /** Lead columns from a fetched profile (also used by the extension's Recreate). */
