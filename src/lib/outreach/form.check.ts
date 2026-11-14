@@ -45,6 +45,28 @@ const values: FormValues = {
 const res = await submitContactForm({ ...form, pageUrl }, values, { dryRun: false, confirmTimeoutMs: 5_000 });
 assert.equal(res.ok, true, `${res.reason}: ${res.confirmationText}`);
 
+// The site refuses in words we don't know, over things left as-is the first time: a dropdown parked on a
+// placeholder that has a value, and an unmarked "I agree" box. The bot fills every blank and sends once more.
+const strict = `<!doctype html><body><form id="f" novalidate>
+  <label for="n">Name</label><input id="n" name="n">
+  <label for="e">Email</label><input id="e" name="e" type="email">
+  <select id="t"><option value="pt">Property Type</option><option value="res">Residential</option></select>
+  <label><input type="checkbox" id="ok">I agree</label>
+  <label for="msg">Message</label><textarea id="msg" name="msg"></textarea>
+  <button type="submit">Send</button>
+</form><p id="out"></p><script>
+let tries = 0;
+document.getElementById("f").addEventListener("submit", (ev) => {
+  ev.preventDefault(); tries++;
+  const bad = document.getElementById("t").value === "pt" || !document.getElementById("ok").checked;
+  document.getElementById("out").textContent = bad ? "Pick the one that fits (" + tries + ")" : "Thank you, message sent.";
+});
+</script></body>`;
+const strictForm = pickBestForm(detectContactForms(load(strict), "https://example.com/contact"))!;
+const res2 = await submitContactForm({ ...strictForm, pageUrl: `data:text/html,${encodeURIComponent(strict)}` }, values, { dryRun: false, confirmTimeoutMs: 5_000 });
+assert.equal(res2.ok, true, `${res2.reason}: ${res2.confirmationText}`);
+assert.match(res2.confirmationText ?? "", /after filling blanks/);
+
 assert.equal(fallbackValue({ tag: "input", type: "text" }, "Spam control: what is 7 + 2?", values), "9");
 assert.equal(fallbackValue({ tag: "input", type: "text" }, "Lot size 1-2 acres", values), "N/A");
 assert.match(fallbackValue({ tag: "input", type: "text" }, "Preferred Start Date *", values), /^\d{2}\/\d{2}\/\d{4}$/);

@@ -54,7 +54,8 @@ export const JOBS: Record<JobName, JobDefinition> = {
     name: "outreach",
     label: "Outreach",
     description: "Phase 3: submit the contact form, or fall back to email.",
-    schedule: "*/5 * * * *",
+    // Off the :00/:05 tick that scrape, build and the social jobs share: Chromium needs the 1 vCPU to itself.
+    schedule: "2-59/5 * * * *",
     run: runOutreachJob,
   },
   "social-discover": {

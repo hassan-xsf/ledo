@@ -46,7 +46,7 @@ export interface SubmitResult {
 
 const SCREENSHOT_DIR = "screenshots";
 const SUCCESS_TEXT = /(thank(s| you)|received|we('|’)?ll be in touch|we will (be in touch|get back|contact)|get back to you|message (has been |was )?sent|successfully|success|submitted)/gi;
-const ERROR_TEXT = /(this field is required|is required|required field|please (enter|fill|provide|complete|select|correct)|enter a (valid|\d+-digit)|invalid|is not valid|there (was|is) (a problem|an error)|error (occurred|sending)|failed to send|could not be sent)/gi;
+const ERROR_TEXT = /(this field is required|is required|required field|please,? (enter|fill|provide|complete|select|choose|correct)|enter (a|an|the|your) |(pick|select|choose) (the|one|at least|a|an) |can('|’)?t be (blank|empty)|cannot be (blank|empty)|must not be empty|invalid|is not valid|there (was|is) (a problem|an error)|error (occurred|sending)|failed to send|could not be sent)/gi;
 const SUCCESS_URL = /(thank|success|confirm|submitted|sent|received)/i;
 const CAPTCHA_WIDGET =
   '.g-recaptcha:not([data-size="invisible"]), .h-captcha, .cf-turnstile, iframe[src*="recaptcha"][src*="/anchor"]:not([src*="size=invisible"]), iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"]';
@@ -186,10 +186,21 @@ async function fillAndSubmitForm(
 
   const filled = (await fillKnownFields(page, formEl, form.fields, values)) + (await fillTheRest(formEl, values));
   if (filled === 0) return { ok: false, reason: "no_fields_filled" };
+  // Duda loads its reCAPTCHA on first focus, so it only shows up now that the fields have been touched.
+  if (await hasVisibleCaptcha(formEl)) return { ok: false, reason: "captcha" };
 
   if (dryRun) return { ok: true, reason: "dry_run", confirmationText: `Filled ${filled} field(s); not submitted (dry run)` };
 
-  return submitAndConfirm(page, formEl, form, values, dialogs, opts.confirmTimeoutMs ?? 15_000);
+  const confirmMs = opts.confirmTimeoutMs ?? 15_000;
+  const first = await submitAndConfirm(page, formEl, form, values, dialogs, confirmMs);
+  // The site wanted something we left blank, often in words we don't recognise ("Pick the one that fits"):
+  // put N/A / any option in everything still empty and send once more. Only the message matters.
+  // no_confirmation means no 2xx POST carried our data, so this doesn't send a duplicate.
+  if (first.ok || !/^(validation|no_confirmation|no_request_sent)$/.test(first.reason ?? "")) return first;
+  if (!(await formEl.isVisible().catch(() => false))) return first;
+  if ((await fillTheRest(formEl, values, true)) === 0) return first;
+  const second = await submitAndConfirm(page, formEl, form, values, dialogs, confirmMs);
+  return second.ok ? { ...second, confirmationText: `${second.confirmationText ?? ""} (after filling blanks)`.trim() } : second;
 }
 
 // ── Locating ────────────────────────────────────────────────────────────────
@@ -300,8 +311,9 @@ async function checkHidden(el: Locator): Promise<boolean> {
  * Fill what the scraped fields left. Many sites check "required" in their own JS without marking it (Duda, Divi,
  * Gravity radio groups, a "*" in the label), so: one pick in every choice group with nothing chosen, then a value in
  * every visible empty control. Optional/promo fields and honeypots are left alone. Returns how many were filled.
+ * `everything` (after the site refused a submit): also tick lone boxes and move dropdowns off their first option.
  */
-async function fillTheRest(formEl: Locator, values: FormValues): Promise<number> {
+async function fillTheRest(formEl: Locator, values: FormValues, everything = false): Promise<number> {
   let filled = 0;
   for (const i of await choicesToPick(formEl)) {
     await checkChoice(formEl.locator("input").nth(i)).catch(() => {});
@@ -326,7 +338,12 @@ async function fillTheRest(formEl: Locator, values: FormValues): Promise<number>
     }
     if (meta.type === "checkbox") {
       // A lone required box ("I accept the terms"); groups were handled above.
-      if (meta.required && !(await el.isChecked().catch(() => true)) && (await fillElement(el, meta, "consent", values, true).catch(() => false))) filled++;
+      if ((meta.required || everything) && !(await el.isChecked().catch(() => true)) && (await fillElement(el, meta, "consent", values, true).catch(() => false))) filled++;
+      continue;
+    }
+    // "Property Type" as the first option has a value, so it looks chosen.
+    if (everything && meta.tag === "select") {
+      if (await selectSensibleOption(el, true).catch(() => false)) filled++;
       continue;
     }
     if (meta.type === "radio" || meta.value.trim() !== "") continue;
@@ -536,14 +553,15 @@ async function checkChoice(el: Locator) {
 const PLACEHOLDER_OPTION = /^(|-+.*|select.*|choose.*|please.*|pick.*|\.\.\.|none)$/i;
 const PREFERRED_OPTION = /(website|web design|web|design|other|general|inquiry|enquiry|question|information)/i;
 
-/** Pick a non-placeholder option, preferring website/other/general ones. */
-async function selectSensibleOption(el: Locator): Promise<boolean> {
+/** Pick a non-placeholder option, preferring website/other/general ones. `firstIsPlaceholder`: never keep option 1. */
+async function selectSensibleOption(el: Locator, firstIsPlaceholder = false): Promise<boolean> {
   const options = await el.evaluate((node) =>
     Array.from((node as HTMLSelectElement).options).map((o) => ({ value: o.value, text: o.text.trim(), disabled: o.disabled })),
   );
-  const usable = options.filter((o) => !o.disabled && o.value !== "" && !PLACEHOLDER_OPTION.test(o.text));
+  const usable = options.filter((o, i) => !o.disabled && o.value !== "" && !PLACEHOLDER_OPTION.test(o.text) && !(firstIsPlaceholder && i === 0 && options.length > 1));
   if (usable.length === 0) return false;
   const current = await el.inputValue().catch(() => "");
+  if (firstIsPlaceholder && usable.some((o) => o.value === current)) return false;
   const preferred = usable.find((o) => PREFERRED_OPTION.test(o.text));
   const currentIsReal = usable.some((o) => o.value === current);
   if (currentIsReal && (!preferred || preferred.value === current)) return true;

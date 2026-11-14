@@ -28,12 +28,13 @@ export {
 const FORM_CONCURRENCY = 2;
 
 /**
- * Form failures the bot can't fix by retrying: captcha, or the form itself is wrong (gone even after re-detecting
- * it, nothing to fill, rejects our values, server refuses it). These go straight to a person in the extension.
- * Timeouts, 5xx and "no confirmation" are retried first (MAX_ATTEMPTS), then handed over too.
+ * Form failures the bot can't fix by retrying: captcha, or the form itself is wrong (nothing to fill, rejects our
+ * values, server refuses it). These go straight to a person in the extension.
+ * Timeouts, 5xx, "no confirmation" and "form not found" (usually a page too slow to render on the busy VM) are
+ * retried first (MAX_ATTEMPTS), then handed over too.
  */
 export function isPermanentFormFailure(reason: string | undefined): boolean {
-  return /^(captcha|form_not_found|no_fields_filled|validation|http_4\d\d)$/.test(reason ?? "");
+  return /^(captcha|no_fields_filled|validation|http_4\d\d)$/.test(reason ?? "");
 }
 
 const empty = (message: string): JobResult => ({ processed: 0, succeeded: 0, failed: 0, message });
