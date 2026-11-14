@@ -13,7 +13,6 @@ import { insertSeeds, normalizeHandle, transitionSocial } from "@/lib/social/lea
 import { channelTarget } from "@/lib/social/links";
 import { claimSocial, heldBy, recordSocialSent } from "@/lib/social/sent";
 import { REPLY_CATEGORIES, SKIP_REASONS, type ReplyCategory, type SkipReason, type SocialChannel } from "@/lib/types";
-import { notify } from "@/providers/hnotis";
 import { fail, ok, toFailure, type ActionResult } from "./result";
 
 const idOf = (fd: FormData) => Number(fd.get("id"));
@@ -105,11 +104,8 @@ export async function logSocialReply(_prev: ActionResult | null, fd: FormData): 
       actor: name,
       patch: { repliedAt: new Date(), replyCategory: category, followUpAt: null, claimedBy: null, claimedAt: null },
     });
-    if (category === "interested") {
-      await notify(`Interested: @${lead.handle}`, `${text.slice(0, 200) || "Replied interested"}\n${lead.demoUrl ?? ""}\nLogged by ${name}`);
-    }
     refresh();
-    return ok(category === "interested" ? "Logged. Hassan has been pinged" : "Reply logged");
+    return ok("Reply logged");
   } catch (err) {
     return toFailure(err);
   }

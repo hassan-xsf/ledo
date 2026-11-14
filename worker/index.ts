@@ -7,7 +7,6 @@ import { closeBrowser } from "@/lib/outreach/form";
 import { JOBS, effectiveSchedule, scheduleEnvKey } from "@/lib/pipeline/registry";
 import { runJob, type JobTrigger, type RunJobOutcome } from "@/lib/pipeline/run-job";
 import { getSetting, type Settings } from "@/lib/settings";
-import { notify } from "@/providers/hnotis";
 import { JOB_NAMES, type JobName } from "@/lib/types";
 
 /**
@@ -44,9 +43,6 @@ let shuttingDown = false;
 const started = new Map<JobName, number>();
 // ponytail: one limit for every job; give slow jobs their own if one legitimately runs longer.
 const JOB_MAX_MS = (Number(process.env.WORKER_JOB_MAX_MINUTES) || 30) * 60_000;
-/** Failed runs in a row per job; an alert goes out at ALERT_AFTER and again when it recovers. */
-const errorStreak = new Map<JobName, number>();
-const ALERT_AFTER = 3;
 
 function log(message: string) {
   console.log(`${new Date().toISOString()} ${message}`);
@@ -104,22 +100,11 @@ async function execute(job: JobName, trigger: JobTrigger): Promise<RunJobOutcome
     });
   inFlight.add(promise);
   try {
-    const outcome = await promise;
-    trackErrors(job, outcome);
-    return outcome;
+    return await promise;
   } finally {
     inFlight.delete(promise);
     started.delete(job);
   }
-}
-
-function trackErrors(job: JobName, outcome: RunJobOutcome | null) {
-  const before = errorStreak.get(job) ?? 0;
-  const now = outcome && outcome.status !== "error" ? 0 : before + 1;
-  errorStreak.set(job, now);
-  const last = outcome?.message?.split("\n")[0] ?? "crashed";
-  if (now === ALERT_AFTER) void notify(`Ledo: ${job} is failing`, `${now} runs in a row failed. Last: ${last}`.slice(0, 300));
-  if (now === 0 && before >= ALERT_AFTER) void notify(`Ledo: ${job} recovered`, `Working again after ${before} failed runs.`);
 }
 
 /**
@@ -133,7 +118,6 @@ function startWatchdog() {
       const minutes = Math.round((Date.now() - at) / 60_000);
       if (Date.now() - at < JOB_MAX_MS || shuttingDown) continue;
       log(`[${job}] stuck for ${minutes} min, exiting so systemd restarts the worker`);
-      await notify("Ledo worker restarted itself", `${job} was stuck for ${minutes} min.`);
       process.exit(1);
     }
   }, 60_000).unref();
@@ -264,10 +248,10 @@ function main() {
 }
 
 process.on("unhandledRejection", (err) => log(`unhandled rejection: ${err instanceof Error ? err.stack : String(err)}`));
-// State after an uncaught exception can't be trusted: alert, exit, let systemd start a clean worker.
+// State after an uncaught exception can't be trusted: exit, let systemd start a clean worker.
 process.on("uncaughtException", (err) => {
   log(`uncaught exception: ${err.stack ?? err.message}`);
-  void notify("Ledo worker crashed", err.message.slice(0, 300)).finally(() => process.exit(1));
+  process.exit(1);
 });
 
 try {

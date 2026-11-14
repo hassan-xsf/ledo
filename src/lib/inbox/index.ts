@@ -7,7 +7,6 @@ import { addressOf, mailboxes, type Mailbox } from "@/lib/outreach/email";
 import { logEvent, transitionLead } from "@/lib/pipeline/leads";
 import { getSetting, saveSetting } from "@/lib/settings";
 import type { JobOptions, JobResult, LeadStatus } from "@/lib/types";
-import { notify } from "@/providers/hnotis";
 
 /** A reply moves the lead to `replied` only from these. */
 const REPLY_FROM: LeadStatus[] = ["contacted", "handoff", "demo_ready", "failed"];
@@ -186,7 +185,6 @@ async function handle(client: ImapFlow, msg: FetchMessageObject, ours: Set<strin
     .update(outreachMessages)
     .set({ status: "skipped", error: "lead replied" })
     .where(and(eq(outreachMessages.leadId, lead.id), eq(outreachMessages.status, "queued")));
-  await notify(`Reply from ${lead.businessName}`, snippet || subject || from);
   return "replies";
 }
 

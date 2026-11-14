@@ -1,8 +1,8 @@
 import { credential } from "./config";
 
 /**
- * hNotis: push notification to Hassan's PC + phone. Used for "interested"
- * replies. Key: HNOTIS_PASSWORD. Never throws, never blocks the caller for long.
+ * hNotis: push notification to Hassan's PC + phone. Used only for the
+ * sending started/ended notices. Key: HNOTIS_PASSWORD. Never throws, never blocks the caller for long.
  */
 export async function notify(title: string, message: string): Promise<void> {
   try {

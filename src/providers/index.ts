@@ -123,7 +123,7 @@ export const PROVIDERS: ProviderInfo[] = [
   {
     id: "hnotis",
     name: "hNotis",
-    usedFor: "Push notification when a lead replies interested",
+    usedFor: "Push notification when daily sending starts and ends",
     cost: "Free (own service)",
     keys: [{ name: "HNOTIS_PASSWORD", label: "Password", secret: true }],
     usageIds: [],

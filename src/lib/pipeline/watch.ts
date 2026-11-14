@@ -32,8 +32,7 @@ async function alreadySent(prefix: string, since: Date): Promise<boolean> {
 }
 
 /**
- * watch: hNotis when the sending period starts, an alert if outreach quietly stops, and a summary when it ends.
- * Job failures and stuck jobs are alerted by the worker itself; a dead VM by the GitHub uptime check.
+ * watch: hNotis when the sending period starts and a summary when it ends. A quiet outreach stall is only logged.
  */
 export async function runWatchJob(): Promise<JobResult> {
   const now = new Date();
@@ -65,7 +64,6 @@ export async function runWatchJob(): Promise<JobResult> {
     const quietMin = last?.at ? (now.getTime() - new Date(last.at).getTime()) / 60_000 : Infinity;
     if ((due?.n ?? 0) > 0 && quietMin > STALL_MINUTES && !(await alreadySent(STALL_SENT, hoursAgo(STALL_REPEAT_HOURS)))) {
       const since = Number.isFinite(quietMin) ? `${Math.round(quietMin)} min` : "ever";
-      await notify("Ledo: outreach stopped sending", `Nothing sent for ${since}, ${due!.n} leads are due. Check the worker log.`);
       messages.push(`${STALL_SENT}: quiet ${since}, ${due!.n} due`);
     }
   }
