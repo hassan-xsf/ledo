@@ -1,17 +1,26 @@
 import { errorMessage, jsonError } from "@/app/api/_lib/http";
 import { zodMessage } from "@/app/actions/result";
 import { extAuth } from "@/lib/ext/auth";
-import { skipForm, skipSchema } from "@/lib/ext";
+import { skipForm, skipSchema, skipSocial } from "@/lib/ext";
 import { leadRef, type Params } from "../params";
 
-/** A person couldn't send a handoff lead's form (broken, site down): mark it failed. */
+/** A person couldn't send a lead: a handoff form (broken, site down) is marked failed, a social lead skipped. */
 export async function POST(req: Request, ctx: Params) {
   const who = await extAuth(req);
   if (who instanceof Response) return who;
   const ref = await leadRef(ctx);
   if (ref instanceof Response) return ref;
-  if (ref.kind !== "website") return jsonError(400, "Social leads have no contact form");
-  const parsed = skipSchema.safeParse(await req.json().catch(() => null));
+  const body = await req.json().catch(() => null);
+  if (ref.kind === "social") {
+    const note = typeof body?.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+    try {
+      const res = await skipSocial(ref.id, who.user, note || "Couldn't send it");
+      return res.ok ? Response.json(res) : jsonError(res.status, res.error);
+    } catch (err) {
+      return jsonError(500, errorMessage(err));
+    }
+  }
+  const parsed = skipSchema.safeParse(body);
   if (!parsed.success) return jsonError(400, zodMessage(parsed.error));
   try {
     const res = await skipForm(ref.id, who.user, parsed.data.reason);

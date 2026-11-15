@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ClipboardPen, Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
 import { ApiError, call, login } from "../api";
 import { getStore, setStore } from "../storage";
-import type { Me, Store } from "../types";
-import { Button, ErrorBox, Field, IconButton, Skeleton, Switch, cx, inputCls } from "./ui";
-import { ThisPage } from "./ThisPage";
-import { QueueList } from "./QueueList";
+import { dmChannel, startDm } from "../dm";
+import type { LeadCard, Me, Store } from "../types";
+import { Button, ErrorBox, Field, IconButton, Skeleton, Switch, copyText, cx, inputCls, leadPlatform, useToast } from "./ui";
+import { ThisPage, type Pinned } from "./ThisPage";
+import { QueueList, type Platform } from "./QueueList";
 
 /** Live view of chrome.storage.local. */
 function useStore() {
@@ -198,6 +199,8 @@ function Main() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("page");
+  const [platforms, setPlatforms] = useState<Record<"ready" | "mine" | "forms", Platform | "">>({ ready: "", mine: "", forms: "" });
+  const toast = useToast();
 
   const loadMe = useCallback(async () => {
     setError(null);
@@ -216,6 +219,37 @@ function Main() {
     if (t?.id != null) await chrome.tabs.update(t.id, { url });
     else await chrome.tabs.create({ url });
     setTab("page");
+  }
+
+  // Instagram / Facebook DM leads: open the chat with the draft typed in; the person presses Send.
+  // `dm` pins the lead to that tab, so This page keeps showing it inside the chat.
+  const [dm, setDm] = useState<Pinned | null>(null);
+  async function openLead(l: LeadCard) {
+    const ch = l.stage === "ready" ? dmChannel(l) : null;
+    if (!ch) return goTo(l.contactForm?.pageUrl ?? l.url);
+    const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tabId = t?.id ?? (await chrome.tabs.create({ url: "about:blank" })).id!;
+    setDm({ tabId, kind: l.kind, id: l.id });
+    setTab("page");
+    try {
+      toast(`Opening ${l.name}'s chat…`);
+      await startDm(tabId, l, ch, copyText);
+      toast("Message typed. Check it and press Send. Ledo marks it sent.");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+
+  // After Mark sent: jump straight to the first lead still waiting in the Queue.
+  // A website lead was a form: the next one comes from Forms. Social leads follow the Queue platform filter.
+  async function openNext(from: LeadCard) {
+    const forms = from.kind === "website";
+    const p = forms ? "" : platforms.ready;
+    const { items } = await call<{ items: LeadCard[] }>(`/api/ext/queue?tab=${forms ? "forms" : "ready"}&platform=${p}`);
+    // Also filtered here, for a server that predates the platform param.
+    const next = items.find((l) => !(l.kind === from.kind && l.id === from.id) && (!p || leadPlatform(l) === p));
+    if (!next) return toast(forms ? "No contact forms left." : p ? `No ${p} leads left in the Queue.` : "Queue is empty. Nothing left to send.");
+    await openLead(next);
   }
 
   if (error)
@@ -254,12 +288,14 @@ function Main() {
           <>
             {/* Kept mounted so a half-edited draft survives a tab switch. */}
             <div className={tab === "page" ? "" : "hidden"}>
-              <ThisPage me={me} />
+              <ThisPage me={me} dm={dm} onDm={setDm} onNext={openNext} />
             </div>
             {/* Forms: open the contact page itself; This page then shows the Fill / Mark sent card. */}
-            {tab !== "page" && (
-              <QueueList key={tab} tab={tab === "queue" ? "ready" : tab} onOpen={(l) => goTo(l.contactForm?.pageUrl ?? l.url)} />
-            )}
+            {tab !== "page" &&
+              (() => {
+                const t = tab === "queue" ? "ready" : tab;
+                return <QueueList key={tab} tab={t} platform={platforms[t]} setPlatform={(p) => setPlatforms((s) => ({ ...s, [t]: p }))} onOpen={openLead} />;
+              })()}
           </>
         )}
       </main>

@@ -1,6 +1,6 @@
 import { jsonError } from "@/app/api/_lib/http";
 import { extAuth } from "@/lib/ext/auth";
-import { loadCard, removeMine } from "@/lib/ext";
+import { loadCard, removeLead } from "@/lib/ext";
 import { leadRef, type Params } from "./params";
 
 export async function GET(req: Request, ctx: Params) {
@@ -17,6 +17,6 @@ export async function DELETE(req: Request, ctx: Params) {
   if (who instanceof Response) return who;
   const ref = await leadRef(ctx);
   if (ref instanceof Response) return ref;
-  const res = await removeMine(ref.kind, ref.id, who.user);
+  const res = await removeLead(ref.kind, ref.id);
   return res.ok ? Response.json(res) : jsonError(res.status, res.error);
 }

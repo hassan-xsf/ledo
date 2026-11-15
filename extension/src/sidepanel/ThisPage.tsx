@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Check, ClipboardPen, Copy, ExternalLink, Link2, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
+  Check, ClipboardPen, Copy, ExternalLink, Link2, MessageCircle, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
 } from "lucide-react";
 import { ApiError, call } from "../api";
+import { dmChannel, startDm, type DmChannel, type LeadUpdate } from "../dm";
 import { fillContactForm } from "../fill";
 import { extractSnapshot } from "../snapshot";
 import { addBuild, removeBuild } from "../storage";
@@ -42,11 +43,16 @@ function useActiveTab() {
 
 type Lookup = { state: "loading" } | { state: "error"; message: string } | { state: "done"; page: Page };
 
-export function ThisPage({ me }: { me: Me }) {
+/** A lead opened with one-press DM: This page keeps showing it while that tab is inside the chat. */
+export type Pinned = { tabId: number; kind: LeadCard["kind"]; id: number };
+const CHAT_HOST = /^https:\/\/(www\.)?(instagram|facebook|messenger)\.com\//;
+
+export function ThisPage({ me, dm, onDm, onNext }: { me: Me; dm: Pinned | null; onDm: (p: Pinned) => void; onNext: (from: LeadCard) => Promise<void> }) {
   const tab = useActiveTab();
   const [lookup, setLookup] = useState<Lookup>({ state: "loading" });
   const [lead, setLead] = useState<LeadCard | null>(null);
   const [nonce, setNonce] = useState(0);
+  const toast = useToast();
   const lastRecreate = useRef<RecreateArgs | null>(null);
 
   useEffect(() => {
@@ -59,14 +65,29 @@ export function ThisPage({ me }: { me: Me }) {
     }
     setLookup({ state: "loading" });
     call<{ page: Page; lead: LeadCard | null }>(`/api/ext/lookup?url=${encodeURIComponent(tab.url)}`)
-      .then((r) => {
+      .then(async (r) => {
+        if (!r.lead && dm?.tabId === tab.id && CHAT_HOST.test(tab.url)) {
+          const { lead: pinned } = await call<{ lead: LeadCard }>(`/api/ext/leads/${dm.kind}/${dm.id}`);
+          r = { page: { kind: pinned.platform ?? "instagram", handle: pinned.handle, name: pinned.name }, lead: pinned };
+        }
         if (stale) return;
         setLookup({ state: "done", page: r.page });
         setLead(r.lead);
       })
       .catch((e) => !stale && setLookup({ state: "error", message: e.message }));
     return () => void (stale = true);
-  }, [tab?.id, tab?.url, nonce]);
+  }, [tab?.id, tab?.url, nonce, dm]);
+
+  // The service worker recorded a one-press send: show it as sent.
+  useEffect(() => {
+    const on = (m: LeadUpdate) => {
+      if (m?.type !== "ledo-lead") return;
+      setLead((cur) => (cur && cur.kind === m.lead.kind && cur.id === m.lead.id ? m.lead : cur));
+      toast(`Sent to ${m.lead.name}. Marked sent.`);
+    };
+    chrome.runtime.onMessage.addListener(on);
+    return () => chrome.runtime.onMessage.removeListener(on);
+  }, [toast]);
 
   async function recreate(args: RecreateArgs) {
     lastRecreate.current = args;
@@ -134,6 +155,8 @@ export function ThisPage({ me }: { me: Me }) {
           lead={lead}
           me={me}
           onLead={setLead}
+          onDm={onDm}
+          onNext={onNext}
           onRetry={() => recreate(lastRecreate.current ?? { tabId: tab.id, url: tab.url, kind: page.kind as SourceKind, niche: "", slug: "" })}
         />
       ) : (
@@ -331,14 +354,16 @@ function DemoPreview({ url, celebrate }: { url: string; celebrate: boolean }) {
   );
 }
 
-function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLead: (l: LeadCard) => void; onRetry: () => Promise<void> }) {
+function LeadView({
+  lead, me, onLead, onDm, onNext, onRetry,
+}: { lead: LeadCard; me: Me; onLead: (l: LeadCard) => void; onDm: (p: Pinned) => void; onNext: (from: LeadCard) => Promise<void>; onRetry: () => Promise<void> }) {
   const toast = useToast();
   const building = IN_PROGRESS.includes(lead.stage);
   const [celebrate, setCelebrate] = useState(false);
   const [channel, setChannel] = useState<Channel>(defaultChannel(lead));
   const [text, setText] = useState("");
   const [subject, setSubject] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"draft" | "regen" | "sent" | "retry" | null>(null);
+  const [busy, setBusy] = useState<"draft" | "regen" | "sent" | "retry" | "chat" | "next" | "skip" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Poll while building; the service worker takes over (every 30 s) once the panel closes.
@@ -390,9 +415,54 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
     setBusy("sent");
     setError(null);
     try {
-      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/${lead.kind}/${lead.id}/sent`, { body: { text, channel } });
+      let sent = text;
+      if (!sent.trim()) {
+        // Sent without copying from here (typed on the phone, say): record the draft as the message.
+        sent = (await call<{ text: string }>(`/api/ext/leads/${lead.kind}/${lead.id}/draft`, { body: { channel } })).text;
+        setText(sent);
+      }
+      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/${lead.kind}/${lead.id}/sent`, { body: { text: sent, channel } });
       onLead(r.lead);
       toast("Marked as sent. Follow-up scheduled.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  async function openChat(ch: DmChannel) {
+    setBusy("chat");
+    setError(null);
+    try {
+      const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (t?.id == null) throw new Error("No active tab");
+      onDm({ tabId: t.id, kind: lead.kind, id: lead.id });
+      await startDm(t.id, lead, ch, (x) => (setText(x), copyText(x)), text);
+      toast("Message typed. Check it and press Send. Ledo marks it sent.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  async function skip() {
+    setBusy("skip");
+    setError(null);
+    try {
+      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/${lead.kind}/${lead.id}/skip`, { body: { reason: "Couldn't send it" } });
+      onLead(r.lead);
+      toast("Skipped.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  async function openNext() {
+    setBusy("next");
+    setError(null);
+    try {
+      await onNext(lead);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -415,8 +485,9 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
   const followers = fmtFollowers(lead.followers);
   const claimedByOther = lead.claimedBy && lead.claimedBy !== me.user;
   const handoff = lead.status === "handoff";
-  const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected" && !handoff;
+  const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected" && lead.stage !== "skipped" && !handoff;
   const contacted = ["contacted", "replied", "closed"].includes(lead.stage);
+  const chat = dmChannel(lead, channel);
 
   return (
     <Card className={cx("overflow-hidden", celebrate && "ring-1 ring-accent/40")}>
@@ -469,6 +540,11 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
           </div>
         )}
         {lead.stage === "rejected" && lead.error && <ErrorBox>{lead.error}</ErrorBox>}
+        {lead.stage === "skipped" && (
+          <Button variant="primary" className="w-full" onClick={openNext} loading={busy === "next"} disabled={!!busy}>
+            {busy !== "next" && <SkipForward className="h-4 w-4" />} Open Next
+          </Button>
+        )}
 
         {building ? <Stepper lead={lead} /> : lead.demoUrl && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
 
@@ -495,9 +571,33 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
               </select>
               {lead.draftReady && !text && <span className="whitespace-nowrap text-2xs text-accent">● draft ready</span>}
             </div>
-            <Button variant="primary" size="lg" className="w-full" loading={busy === "draft"} onClick={copyCurrent} disabled={!!busy}>
-              {busy !== "draft" && <Copy className="h-4 w-4" />} Copy message
-            </Button>
+            <div className={cx("grid gap-2", chat && "grid-cols-2")}>
+              {chat && (
+                <Button variant="primary" size="lg" loading={busy === "chat"} onClick={() => openChat(chat)} disabled={!!busy}>
+                  {busy !== "chat" && <MessageCircle className="h-4 w-4" />} Open chat
+                </Button>
+              )}
+              <Button variant={chat ? undefined : "primary"} size="lg" loading={busy === "draft"} onClick={copyCurrent} disabled={!!busy}>
+                {busy !== "draft" && <Copy className="h-4 w-4" />} Copy message
+              </Button>
+            </div>
+            <div className={cx("grid gap-2", (contacted || lead.kind === "social") && "grid-cols-2")}>
+              <Button onClick={markSent} loading={busy === "sent"} disabled={!!busy}>
+                {busy !== "sent" && <Send className="h-4 w-4" />} {contacted ? "Mark sent again" : "Mark sent"}
+              </Button>
+              {contacted ? (
+                <Button variant="primary" onClick={openNext} loading={busy === "next"} disabled={!!busy}>
+                  {busy !== "next" && <SkipForward className="h-4 w-4" />} Open Next
+                </Button>
+              ) : (
+                // Social leads only: a website form has its own "Can't send it".
+                lead.kind === "social" && (
+                  <Button onClick={skip} loading={busy === "skip"} disabled={!!busy}>
+                    {busy !== "skip" && <SkipForward className="h-4 w-4" />} Skip
+                  </Button>
+                )
+              )}
+            </div>
             {error && <ErrorBox>{error}</ErrorBox>}
             {text && (
               <div className="animate-fade-in space-y-2">
@@ -523,10 +623,9 @@ function LeadView({ lead, me, onLead, onRetry }: { lead: LeadCard; me: Me; onLea
                     <RefreshCw className={cx("h-3.5 w-3.5", busy === "regen" && "animate-spin")} />
                   </IconButton>
                 </div>
-                <Button className="w-full" onClick={markSent} loading={busy === "sent"} disabled={!!busy || !text.trim()}>
-                  {busy !== "sent" && <Send className="h-4 w-4" />} {contacted ? "Mark sent again" : "Mark sent"}
-                </Button>
-                <p className="text-center text-2xs text-subtle">Paste and press Send yourself, then mark it sent.</p>
+                <p className="text-center text-2xs text-subtle">
+                  {chat ? "Open chat marks it sent when you press Send. Sent another way? Mark sent." : "Paste and press Send yourself, then mark it sent."}
+                </p>
               </div>
             )}
           </div>

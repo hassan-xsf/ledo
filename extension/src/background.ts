@@ -3,6 +3,7 @@
 import { call, ApiError } from "./api";
 import { getStore, removeBuild } from "./storage";
 import { IN_PROGRESS, type LeadCard } from "./types";
+import type { DmSent, LeadUpdate } from "./dm";
 
 const ALARM = "ledo-builds";
 
@@ -52,6 +53,19 @@ function notify(lead: LeadCard) {
     message: ok ? (lead.demoUrl ?? "Open Ledo to copy the message.") : (lead.error ?? "Open Ledo to retry."),
   });
 }
+
+// One-press DM (dm.ts): the person pressed Send, so record Mark sent and tell the panel.
+chrome.runtime.onMessage.addListener((msg: DmSent, sender) => {
+  if (sender.id !== chrome.runtime.id || msg?.type !== "ledo-dm-sent") return;
+  const { ref, text, channel } = msg;
+  call<{ lead: LeadCard }>(`/api/ext/leads/${ref.kind}/${ref.id}/sent`, { body: { text, channel } }).then(
+    ({ lead }) => chrome.runtime.sendMessage({ type: "ledo-lead", lead } satisfies LeadUpdate).catch(() => {}), // the panel shows the toast; it may be closed
+    (e) => toastNote(`Couldn't mark ${ref.name} sent`, `${(e as Error).message}. Mark it sent in Ledo.`),
+  );
+});
+
+const toastNote = (title: string, message: string) =>
+  chrome.notifications.create({ type: "basic", iconUrl: "icons/128.png", title, message });
 
 chrome.notifications.onClicked.addListener((id) => {
   if (id.startsWith("demo:")) chrome.tabs.create({ url: id.slice(5) });

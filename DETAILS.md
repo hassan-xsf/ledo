@@ -218,7 +218,7 @@ A side panel for the team, described in full in `EXTENSION.md`.
 
 ## 4. Outside pieces
 
-- **Kyne Studio** (`C:\Projects\the-templates`, Cloudflare worker): builds and hosts every demo at `*.kyne.dev`. It has 23 landscaping themes and 3 clothing themes.
+- **Kyne Studio** (`C:\Projects\the-templates`, Cloudflare worker): builds and hosts every demo at `*.kyne.dev`. It has 19 landscaping themes and 3 clothing themes.
 - **SearXNG** on the Oracle VM: free web search for social-discover.
 - **Google Places / Serper / SerpAPI:** Maps search for discover.
 - **Apify / Instagram Graph / direct fetch:** profile data for social-enrich.

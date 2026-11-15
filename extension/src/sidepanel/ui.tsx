@@ -120,6 +120,7 @@ const STAGE_TONE: Record<Stage, string> = {
   closed: "text-tone-green bg-tone-green/10 ring-tone-green/25",
   failed: "text-tone-red bg-tone-red/10 ring-tone-red/25",
   rejected: "text-tone-rose bg-tone-rose/10 ring-tone-rose/25",
+  skipped: "text-tone-neutral bg-tone-neutral/10 ring-tone-neutral/25",
 };
 
 export function StagePill({ stage, spinning }: { stage: Stage; spinning?: boolean }) {

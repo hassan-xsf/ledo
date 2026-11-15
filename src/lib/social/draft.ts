@@ -31,10 +31,13 @@ export function templateFor(channel: SocialChannel, kind: "initial" | "follow_up
   return channel === "email" ? t.email : t[channel];
 }
 
+/** Facebook leads always get the short comment, whatever app it's sent on (email aside). */
+export const isComment = (lead: Pick<SocialLead, "platform">, channel: SocialChannel) => channel === "messenger" || (lead.platform === "facebook" && channel !== "email");
+
 export function renderSocial(lead: SocialLead, channel: SocialChannel, kind: "initial" | "follow_up", settings: Settings) {
   const vars = socialVars(lead, settings);
   return {
-    body: renderTemplate(templateFor(channel, kind, settings), vars).trim(),
+    body: renderTemplate(templateFor(kind === "initial" && isComment(lead, channel) ? "messenger" : channel, kind, settings), vars).trim(),
     subject: renderTemplate(settings.socialTemplates.emailSubject, vars),
   };
 }
@@ -70,10 +73,11 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
   const vars = socialVars(lead, settings);
   const posts = sortedPosts(lead.posts).slice(0, 5);
   const site = ownWebsite(lead);
+  const comment = isComment(lead, channel); // Facebook: a short "great work on ..." note, written to work as a comment too
   const text = await askText({
     task: "write_social",
-    system: [
-      `You write the personal middle of a first message from ${settings.sender.name} (${settings.sender.company}) to a small business on ${channel === "whatsapp" ? "WhatsApp" : channel === "messenger" ? "Facebook Messenger" : "Instagram DM"}. Code adds the greeting, the link and the sign-off, so write only this middle part.`,
+    system: comment ? commentSystem(settings, site) : [
+      `You write the personal middle of a first message from ${settings.sender.name} (${settings.sender.company}) to a small business on ${channel === "whatsapp" ? "WhatsApp" : "Instagram DM"}. Code adds the greeting, the link and the sign-off, so write only this middle part.`,
       site
         ? `They already have a website (${site}). ${settings.sender.name} built them a free, fresh redesign of it from their own posts and photos. Pitch it as a modern upgrade of their site. Never say or hint that they have no website, and never criticise their current one.`
         : `${settings.sender.name} already built them a free website from their own posts and photos (an online store if they sell products).`,
@@ -100,9 +104,9 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
     maxTokens: 250,
     temperature: 0.6,
   });
-  const hook = text ? hookOf(text) : null;
+  const hook = text ? hookOf(text, comment ? "." : ":") : null;
   if (!hook) return null;
-  const message = composeDraft(hook, vars, settings);
+  const message = comment ? composeComment(hook, vars, settings) : composeDraft(hook, vars, settings);
   return checkSocialDraft(message, vars.demoUrl, !!site) ? null : message;
 }
 
@@ -114,15 +118,38 @@ export function composeDraft(hook: string, vars: Record<string, string>, setting
   return `Hey!\n\n${hook}\n${vars.demoUrl}\n\n${CLOSING}\n\n${settings.sender.name}, ${settings.sender.company}`;
 }
 
-/** The AI's middle line, tidied: no greeting or link, one line, ends with a colon. Null if nothing usable. */
-export function hookOf(text: string): string | null {
+/** Facebook: short enough to paste as a comment or send as a message. */
+export function composeComment(hook: string, vars: Record<string, string>, settings: Pick<Settings, "sender">): string {
+  return `Hey, ${hook}
+
+Here's a free website I built for you from your posts:
+${vars.demoUrl}
+
+${settings.sender.name}, ${settings.sender.company}`;
+}
+
+function commentSystem(settings: Settings, site: string | null): string {
+  return [
+    `You write one short sentence for ${settings.sender.name} (${settings.sender.company}) to say to a small business on Facebook, in a comment or message on their page. Code adds the greeting, the website link and the sign-off.`,
+    "The sentence must start with 'great work on' and name one true, specific project or thing from their posts, like a person reacting to that post, for example: great work on the Memphis sprinkler install.",
+    site ? "Never say or hint that they have no website, and never criticise their current one." : "",
+    `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts use. Never invent facts.`,
+    "Under 20 words, lowercase start, ends with a full stop. No link, greeting, sign-off, dashes, hashtags, emoji or placeholders.",
+    settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** The AI's middle line, tidied: no greeting or link, one line, ends with `end` (a colon before a link). Null if nothing usable. */
+export function hookOf(text: string, end = ":"): string | null {
   const hook = plainText(text)
     .replace(/https?:\/\/\S+/g, "")
     .replace(/^(?:hey|hi|hello)(?:\s+there)?\s*[!.,]\s*/i, "")
     .replace(/\s*\n+\s*/g, " ")
     .replace(/[\s.,;:!?]+$/, "")
     .trim();
-  return hook.length >= 20 && hook.length <= 320 ? `${hook}:` : null;
+  return hook.length >= 20 && hook.length <= 320 ? `${hook}${end}` : null;
 }
 
 export async function runSocialDraftJob(opts: JobOptions = {}): Promise<JobResult> {

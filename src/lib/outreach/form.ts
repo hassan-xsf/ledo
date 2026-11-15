@@ -46,7 +46,7 @@ export interface SubmitResult {
 
 const SCREENSHOT_DIR = "screenshots";
 const SUCCESS_TEXT = /(thank(s| you)|received|we('|’)?ll be in touch|we will (be in touch|get back|contact)|get back to you|message (has been |was )?sent|successfully|success|submitted)/gi;
-const ERROR_TEXT = /(this field is required|is required|required field|please,? (enter|fill|provide|complete|select|choose|correct)|enter (a|an|the|your) |(pick|select|choose) (the|one|at least|a|an) |can('|’)?t be (blank|empty)|cannot be (blank|empty)|must not be empty|invalid|is not valid|there (was|is) (a problem|an error)|error (occurred|sending)|failed to send|could not be sent)/gi;
+const ERROR_TEXT = /(this field is required|is required|required field|please,? (enter|fill|provide|complete|select|choose|correct)|enter (a|an|the|your) |(pick|select|choose) (the|one|at least|a|an) |can('|’)?t be (blank|empty)|cannot be (blank|empty)|must not be empty|invalid|is not valid|there (was|is) (a problem|an error)|error (occurred|sending)|failed to send|could not be sent|not connected yet)/gi;
 const SUCCESS_URL = /(thank|success|confirm|submitted|sent|received)/i;
 const CAPTCHA_WIDGET =
   '.g-recaptcha:not([data-size="invisible"]), .h-captcha, .cf-turnstile, iframe[src*="recaptcha"][src*="/anchor"]:not([src*="size=invisible"]), iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"]';
@@ -179,6 +179,10 @@ async function fillAndSubmitForm(
   opts: SubmitOptions,
 ): Promise<SubmitResult> {
   if (await hasVisibleCaptcha(formEl)) return { ok: false, reason: "captcha" };
+  // Explicit-render Turnstile / hCaptcha leave only a hidden response field until they run; headless never passes them.
+  if (await formEl.locator('[name="cf-turnstile-response"], [name="h-captcha-response"]').count().catch(() => 0)) {
+    return { ok: false, reason: "captcha", confirmationText: "Turnstile/hCaptcha response field in form" };
+  }
   // Webflow's built-in Turnstile is invisible but silently drops headless submits.
   if (await formEl.evaluate((f) => f.hasAttribute("data-turnstile-sitekey")).catch(() => false)) {
     return { ok: false, reason: "captcha", confirmationText: "Webflow Turnstile" };
@@ -200,7 +204,9 @@ async function fillAndSubmitForm(
   if (!(await formEl.isVisible().catch(() => false))) return first;
   if ((await fillTheRest(formEl, values, true)) === 0) return first;
   const second = await submitAndConfirm(page, formEl, form, values, dialogs, confirmMs);
-  return second.ok ? { ...second, confirmationText: `${second.confirmationText ?? ""} (after filling blanks)`.trim() } : second;
+  if (second.ok) return { ...second, confirmationText: `${second.confirmationText ?? ""} (after filling blanks)`.trim() };
+  // The site's error message is already on screen from the first try, so the second sees "no change": keep the real reason.
+  return first.reason === "validation" && second.reason === "no_request_sent" ? { ...first, screenshotPath: second.screenshotPath } : second;
 }
 
 // ── Locating ────────────────────────────────────────────────────────────────

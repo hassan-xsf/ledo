@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { leads, outreachMessages, socialLeads, type Lead, type SocialLead } from "@/db/schema";
@@ -89,7 +89,7 @@ function isOwnHost(domain: string): boolean {
 
 // ---------- lead cards ----------
 
-export type Stage = "queued" | "reading" | "building" | "drafting" | "ready" | "contacted" | "replied" | "closed" | "failed" | "rejected";
+export type Stage = "queued" | "reading" | "building" | "drafting" | "ready" | "contacted" | "replied" | "closed" | "failed" | "rejected" | "skipped";
 
 export interface LeadCard {
   kind: "website" | "social";
@@ -192,6 +192,8 @@ export function socialCard(l: SocialLead): LeadCard {
         return ["replied", "They replied"];
       case "rejected":
         return ["rejected", `Rejected: ${l.rejectReason ?? "didn't qualify"}`];
+      case "skipped":
+        return ["skipped", `Skipped${l.skipNote ? `: ${l.skipNote}` : ""}`];
       case "failed":
         return ["failed", l.lastError ?? "Failed"];
       default:
@@ -696,46 +698,75 @@ export async function markSent(
 // ---------- queue ----------
 
 export type QueueTab = "ready" | "mine" | "forms";
+/** Queue filter; null = all. */
+export type QueuePlatform = "instagram" | "facebook" | "website" | null;
 
-export async function queue(tab: QueueTab, user: string, q: string, claimMinutes: number): Promise<{ items: LeadCard[]; note?: string }> {
+export async function queue(
+  tab: QueueTab,
+  user: string,
+  q: string,
+  claimMinutes: number,
+  platform: QueuePlatform = null,
+): Promise<{ items: LeadCard[]; note?: string; counts: QueueCounts }> {
   const term = q.trim() ? `%${likeSafe(q.trim())}%` : null;
-  const socialQ = term ? or(ilike(socialLeads.handle, term), ilike(socialLeads.displayName, term)) : undefined;
-  const webQ = term ? or(ilike(leads.businessName, term), ilike(leads.domain, term)) : undefined;
+  const socialTerm = term ? or(ilike(socialLeads.handle, term), ilike(socialLeads.displayName, term)) : undefined;
+  const webTerm = term ? or(ilike(leads.businessName, term), ilike(leads.domain, term)) : undefined;
+  // A website filter matches no social lead, a social one no website lead.
+  const socialQ = and(socialTerm, platform === "website" ? sql`false` : platform ? eq(socialLeads.platform, platform) : undefined);
+  const webQ = and(webTerm, platform && platform !== "website" ? sql`false` : undefined);
+  // Totals per platform (search applies, platform filter doesn't), since the list itself stops at 50.
+  const n = sql<number>`count(*)::int`;
+  const socialCounts = async (where: SQL | undefined) =>
+    Object.fromEntries((await db.select({ p: socialLeads.platform, n }).from(socialLeads).where(and(where, socialTerm)).groupBy(socialLeads.platform)).map((r) => [r.p, r.n]));
+  const webCount = async (where: SQL | undefined) => (await db.select({ n }).from(leads).where(and(where, webTerm)))[0]?.n ?? 0;
 
   if (tab === "forms") {
     // Hand sends count toward the same daily cap as the bot's.
     const { limits } = await getSettings();
-    if ((await sentToday()) >= limits.dailyOutreachCap) return { items: [], note: `Daily cap of ${limits.dailyOutreachCap} reached. More tomorrow.` };
+    if ((await sentToday()) >= limits.dailyOutreachCap) return { items: [], note: `Daily cap of ${limits.dailyOutreachCap} reached. More tomorrow.`, counts: {} };
     const free = or(isNull(leads.claimedBy), eq(leads.claimedBy, user), sql`${leads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
-    const rows = await db.select().from(leads).where(and(eq(leads.status, "handoff"), free, webQ)).orderBy(leads.demoReadyAt).limit(50);
-    return { items: rows.map(websiteCard) };
+    const where = and(eq(leads.status, "handoff"), free);
+    const [rows, website] = await Promise.all([db.select().from(leads).where(and(where, webQ)).orderBy(leads.demoReadyAt).limit(50), webCount(where)]);
+    return { items: rows.map(websiteCard), counts: { website } };
   }
 
   if (tab === "mine") {
-    const [s, w] = await Promise.all([
-      db.select().from(socialLeads).where(and(eq(socialLeads.foundVia, `extension · ${user}`), socialQ)).orderBy(desc(socialLeads.createdAt)).limit(50),
-      db.select().from(leads).where(and(eq(leads.externalId, `extension:${user}`), webQ)).orderBy(desc(leads.createdAt)).limit(50),
+    const mineS = eq(socialLeads.foundVia, `extension · ${user}`);
+    const mineW = eq(leads.externalId, `extension:${user}`);
+    const [s, w, sc, website] = await Promise.all([
+      db.select().from(socialLeads).where(and(mineS, socialQ)).orderBy(desc(socialLeads.createdAt)).limit(50),
+      db.select().from(leads).where(and(mineW, webQ)).orderBy(desc(leads.createdAt)).limit(50),
+      socialCounts(mineS),
+      webCount(mineW),
     ]);
-    return { items: [...s.map(socialCard), ...w.map(websiteCard)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50) };
+    return {
+      items: [...s.map(socialCard), ...w.map(websiteCard)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50),
+      counts: { ...sc, website },
+    };
   }
 
   // Social leads only: website leads are contacted by the outreach bot (form/email), and the ones it can't send
   // are in Forms. Listing them here too let a person message a business the bot was about to contact.
   const free = or(isNull(socialLeads.claimedBy), eq(socialLeads.claimedBy, user), sql`${socialLeads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
-  const s = await db.select().from(socialLeads).where(and(inArray(socialLeads.status, ["ready", "demo_ready"]), free, socialQ)).orderBy(desc(socialLeads.demoReadyAt)).limit(50);
-  return { items: s.map(socialCard).sort((a, b) => Number(b.draftReady) - Number(a.draftReady)) };
+  const where = and(inArray(socialLeads.status, ["ready", "demo_ready"]), free);
+  const [s, counts] = await Promise.all([
+    db.select().from(socialLeads).where(and(where, socialQ)).orderBy(desc(socialLeads.demoReadyAt)).limit(50),
+    socialCounts(where),
+  ]);
+  return { items: s.map(socialCard).sort((a, b) => Number(b.draftReady) - Number(a.draftReady)), counts };
 }
 
-/** Remove a lead the user added with the extension. Contacted ones stay so nobody messages them twice. */
-export async function removeMine(kind: "website" | "social", id: number, user: string): Promise<{ ok: true } | Fail> {
+/** Lead totals per platform for a queue tab. */
+export type QueueCounts = Partial<Record<"instagram" | "facebook" | "website", number>>;
+
+/** Delete a lead for good. Contacted ones stay so nobody messages them twice. */
+export async function removeLead(kind: "website" | "social", id: number): Promise<{ ok: true } | Fail> {
   const card = await loadCard(kind, id);
   if (!card) return { ok: false, status: 404, error: "Lead not found" };
   if (["contacted", "replied", "closed"].includes(card.stage)) return { ok: false, status: 409, error: "Already contacted, can't remove" };
-  const deleted =
-    kind === "website"
-      ? await db.delete(leads).where(and(eq(leads.id, id), eq(leads.externalId, `extension:${user}`))).returning({ id: leads.id })
-      : await db.delete(socialLeads).where(and(eq(socialLeads.id, id), eq(socialLeads.foundVia, `extension · ${user}`))).returning({ id: socialLeads.id });
-  return deleted.length ? { ok: true } : { ok: false, status: 403, error: "You can only remove leads you added" };
+  if (kind === "website") await db.delete(leads).where(eq(leads.id, id));
+  else await db.delete(socialLeads).where(eq(socialLeads.id, id));
+  return { ok: true };
 }
 
 // ---------- handoff forms ----------
@@ -787,4 +818,19 @@ export async function skipForm(id: number, user: string, reason: string): Promis
   const message = `Skipped by ${user}: ${reason}`;
   await transitionLead(l, "failed", { stage: "outreach", message, patch: { lastError: message, claimedBy: null, claimedAt: null }, data: { by: user } });
   return { ok: true, lead: (await loadCard("website", id))! };
+}
+
+/** The person couldn't send a social lead's message (chat won't open, account gone): park it as skipped. */
+export async function skipSocial(id: number, user: string, note: string): Promise<{ ok: true; lead: LeadCard } | Fail> {
+  const [l] = await db.select().from(socialLeads).where(eq(socialLeads.id, id)).limit(1);
+  if (!l) return { ok: false, status: 404, error: "Lead not found" };
+  if (!["demo_ready", "ready"].includes(l.status)) return { ok: false, status: 409, error: `Lead is ${l.status}` };
+  const holder = heldBy(l, user, await claimMinutes());
+  if (holder) return { ok: false, status: 409, error: `${holder} is already messaging this lead` };
+  await transitionSocial(l, "skipped", {
+    message: `Skipped by ${user}: ${note}`,
+    actor: user,
+    patch: { skipReason: "cant_message", skipNote: note, claimedBy: null, claimedAt: null, followUpAt: null },
+  });
+  return { ok: true, lead: (await loadCard("social", id))! };
 }

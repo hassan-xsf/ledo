@@ -4,10 +4,16 @@ import { call } from "../api";
 import { IN_PROGRESS, type LeadCard } from "../types";
 import { Avatar, Button, ErrorBox, IconButton, PlatformIcon, Skeleton, StagePill, cx, fmtFollowers, inputCls, leadPlatform, useToast } from "./ui";
 
-export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; onOpen: (l: LeadCard) => void }) {
+// The platform filter is owned by the parent so "Open Next" can follow it.
+export function QueueList({
+  tab, platform, setPlatform, onOpen,
+}: { tab: "ready" | "mine" | "forms"; platform: Platform | ""; setPlatform: (p: Platform | "") => void; onOpen: (l: LeadCard) => void }) {
   const [q, setQ] = useState("");
+  const platforms = PLATFORMS[tab];
   const [items, setItems] = useState<LeadCard[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [counts, setCounts] = useState<Partial<Record<Platform, number>>>({});
+  const total = Object.values(counts).reduce((a, b) => a + (b ?? 0), 0);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [removing, setRemoving] = useState<LeadCard | null>(null);
@@ -22,6 +28,8 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
     try {
       await call(`/api/ext/leads/${removing.kind}/${removing.id}`, { method: "DELETE" });
       setItems((xs) => xs?.filter((x) => !(x.kind === removing.kind && x.id === removing.id)) ?? null);
+      const p = leadPlatform(removing) as Platform;
+      setCounts((c) => (c[p] ? { ...c, [p]: c[p]! - 1 } : c));
       toast(`Removed ${removing.name}`);
       dialog.current?.close();
     } catch (e) {
@@ -35,14 +43,15 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
     let stale = false;
     const t = window.setTimeout(async () => {
       try {
-        const r = await call<{ items: LeadCard[]; note?: string }>(`/api/ext/queue?tab=${tab}&q=${encodeURIComponent(q.trim())}`);
-        if (!stale) (setItems(r.items), setNote(r.note ?? null), setError(null));
+        const r = await call<{ items: LeadCard[]; note?: string; counts?: Partial<Record<Platform, number>> }>(`/api/ext/queue?tab=${tab}&platform=${platform}&q=${encodeURIComponent(q.trim())}`);
+        // Also filtered here, for a server that predates the platform param.
+        if (!stale) (setItems(platform ? r.items.filter((l) => leadPlatform(l) === platform) : r.items), setNote(r.note ?? null), setCounts(r.counts ?? {}), setError(null));
       } catch (e) {
         if (!stale) setError((e as Error).message);
       }
     }, q ? 300 : 0);
     return () => void (stale = true, clearTimeout(t));
-  }, [tab, q, nonce]);
+  }, [tab, q, platform, nonce]);
 
   // Mine: refresh while something is still building.
   const building = items?.some((l) => IN_PROGRESS.includes(l.stage));
@@ -63,6 +72,28 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
           <RefreshCw className="h-4 w-4" />
         </IconButton>
       </div>
+
+      {platforms.length > 0 && (
+        <div role="radiogroup" aria-label="Platform" className="flex gap-1.5">
+          {[{ id: "" as const, label: "All" }, ...platforms].map((p) => (
+            <button
+              key={p.id}
+              role="radio"
+              aria-checked={platform === p.id}
+              onClick={() => setPlatform(p.id)}
+              className={cx(
+                "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs ring-1 transition-colors",
+                platform === p.id ? "bg-surface-3 text-fg ring-border-strong" : "text-muted ring-border hover:text-fg",
+              )}
+            >
+              {p.id && <PlatformIcon kind={p.id} className="h-3.5 w-3.5" />}
+              {p.label}
+              <span className="tabular-nums text-subtle">{p.id ? (counts[p.id] ?? 0) : total}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {tab === "forms" && counts.website !== undefined && <p className="text-xs text-muted">{counts.website} left</p>}
 
       {error && <ErrorBox>{error}</ErrorBox>}
 
@@ -94,16 +125,25 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
         </div>
       ) : (
         <ul className="animate-fade-in divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-surface">
-          {items?.map((l) => (
-            <li key={`${l.kind}:${l.id}`} className="flex items-center">
-              <Row lead={l} onClick={() => onOpen(l)} />
-              {tab === "mine" && !["contacted", "replied", "closed"].includes(l.stage) && (
-                <IconButton aria-label={`Remove ${l.name}`} title="Remove" onClick={() => ask(l)} className="mr-1.5 shrink-0 hover:text-tone-red">
-                  <Trash2 className="h-4 w-4" />
-                </IconButton>
-              )}
-            </li>
-          ))}
+          {items?.map((l) => {
+            const removable = !["contacted", "replied", "closed"].includes(l.stage);
+            return (
+              <li key={`${l.kind}:${l.id}`} className="group/row relative flex items-center">
+                <Row lead={l} removable={removable} onClick={() => onOpen(l)} />
+                {removable && (
+                  // Sits over the stage pill, which hides while the row is hovered.
+                  <IconButton
+                    aria-label={`Remove ${l.name}`}
+                    title="Remove"
+                    onClick={() => ask(l)}
+                    className="absolute right-9 top-1/2 h-7 w-7 -translate-y-1/2 opacity-0 hover:text-tone-red focus-visible:opacity-100 group-hover/row:opacity-100"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </IconButton>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
 
@@ -127,7 +167,17 @@ export function QueueList({ tab, onOpen }: { tab: "ready" | "mine" | "forms"; on
   );
 }
 
-function Row({ lead, onClick }: { lead: LeadCard; onClick: () => void }) {
+export type Platform = "instagram" | "facebook" | "website";
+const IG = { id: "instagram", label: "Instagram" } as const;
+const FB = { id: "facebook", label: "Facebook" } as const;
+// Queue is social only, Forms website only: no filter there.
+const PLATFORMS: Record<"ready" | "mine" | "forms", { id: Platform; label: string }[]> = {
+  ready: [IG, FB],
+  mine: [IG, FB, { id: "website", label: "Website" }],
+  forms: [],
+};
+
+function Row({ lead, removable, onClick }: { lead: LeadCard; removable: boolean; onClick: () => void }) {
   const followers = fmtFollowers(lead.followers);
   const sub = lead.kind === "website" ? lead.domain : lead.handle ? `@${lead.handle}` : undefined;
   return (
@@ -150,7 +200,9 @@ function Row({ lead, onClick }: { lead: LeadCard; onClick: () => void }) {
           )}
         </div>
       </div>
-      <StagePill stage={lead.stage} spinning={IN_PROGRESS.includes(lead.stage)} />
+      <span className={cx("shrink-0", removable && "group-hover/row:invisible")}>
+        <StagePill stage={lead.stage} spinning={IN_PROGRESS.includes(lead.stage)} />
+      </span>
       <ChevronRight className="h-4 w-4 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5" />
     </button>
   );

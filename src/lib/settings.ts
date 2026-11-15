@@ -162,12 +162,10 @@ Your {{niche}} looks amazing. I noticed people keep asking how to order, so I ma
 It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.
 
 {{senderName}}, {{senderCompany}}`,
-    messenger: `Hi {{name}}!
+    messenger: `Hey, great work on your recent posts!
 
-I noticed customers asking about prices and ordering on your posts, so I built you a simple store from your own posts:
+Here's a free website I built for you from your posts:
 {{demoUrl}}
-
-It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.
 
 {{senderName}}, {{senderCompany}}`,
     emailSubject: "I built {{name}} a store from your posts",

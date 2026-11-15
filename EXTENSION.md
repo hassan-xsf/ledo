@@ -9,6 +9,8 @@ Interns sign in with their Ledo credentials (`TEAM_USERS`). The extension has an
 
 The extension never sends a message by itself. A person always presses Send in Instagram, Facebook, WhatsApp, email or the business's contact form.
 
+**One-press DM (Instagram, Facebook Messenger).** In the Queue (or Mine), clicking a ready Instagram lead on the Instagram DM channel, or a Facebook lead on Messenger, gets the draft (which claims the lead), opens their profile or page in the current tab, clicks **Message**, and types the draft into the chat box. The draft is also copied to the clipboard. **This page** has the same flow as **Open chat**, and keeps showing that lead while the tab is inside the chat. The person checks it and presses Send. A send is detected when the chat box empties and the message's opening shows up in the thread. Clearing the box by hand doesn't count. The page then tells the service worker, which calls `POST /api/ext/leads/social/:id/sent` with the text actually sent, pushes the updated lead to the panel (so it shows as contacted at once), and shows a notification. The listener stops after one send or 30 minutes. **Mark sent** is always visible: without a draft open, it records the stored draft. Code: `extension/src/dm.ts`.
+
 **Forms tab.** The bot never solves captchas. A website lead whose contact form has a captcha, or whose form the bot kept failing to send, moves to status `handoff` instead of `failed` (only when the form is its last channel: a lead with an email gets the email). The Forms tab lists these leads. Click one to open its contact page. **This page** then shows **Go to form**, **Fill** (types the sender profile and AI draft into the form, never touches the captcha, never presses Send), the editable message, **Mark sent**, and **Can't send it** (marks the lead failed with a reason). Opening a lead claims it for 30 minutes so two people don't send the same form. Sends made by hand count toward `dailyOutreachCap`. When the cap is reached, the tab shows nothing until the next day.
 
 ## Layout
@@ -137,7 +139,9 @@ It returns `409` when someone else holds the lead or it's no longer `handoff`.
 
 Request: `{ reason }`. The person couldn't send the form (it's broken, or the site is down). This marks the lead `failed`.
 
-### GET /api/ext/queue?tab=ready|forms|mine&q=
+### GET /api/ext/queue?tab=ready|forms|mine&q=&platform=instagram|facebook|website
+
+`platform` is optional (empty = all).
 
 Response: `{ ok, items: LeadCard[], note?: string }`. `note` explains why the list is empty, for example when the daily cap is reached.
 

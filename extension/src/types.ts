@@ -7,7 +7,7 @@ export type Page = { kind: PageKind; handle?: string; domain?: string; name?: st
 
 export type Stage =
   | "queued" | "reading" | "building" | "drafting" | "ready"
-  | "contacted" | "replied" | "closed" | "failed" | "rejected";
+  | "contacted" | "replied" | "closed" | "failed" | "rejected" | "skipped";
 
 export type LeadCard = {
   kind: "website" | "social";
