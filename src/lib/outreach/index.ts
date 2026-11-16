@@ -1,4 +1,4 @@
-import { and, asc, countDistinct, eq, gte, like } from "drizzle-orm";
+import { and, asc, countDistinct, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
@@ -6,6 +6,7 @@ import { claimLeads, isSuppressed, logEvent, MAX_ATTEMPTS, recordFailure, releas
 import { getSettings, type Settings } from "@/lib/settings";
 import type { ContactMethod, JobOptions, JobResult, LeadStatus } from "@/lib/types";
 import { addressOf, mailboxes, sendEmail } from "./email";
+import { pickEmailSlot, type EmailRoute, type EmailSlot, type RouteState } from "./email-slot";
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
 import { renderFormMessage, unsubscribeUrl, type RenderedMessage } from "./templates";
@@ -74,7 +75,7 @@ export function pacedCap(now: Date, limits: Pick<Settings["limits"], "sendWindow
  * Businesses contacted so far today (UTC); form + email to one lead counts once. In live mode only real sends count; in
  * dry-run mode dry-run sends count too, so the cap behaves the same in testing.
  */
-export async function sentToday(channel?: ContactMethod, messageIdLike?: string): Promise<number> {
+export async function sentToday(channel?: ContactMethod): Promise<number> {
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
   const [row] = await db
@@ -85,27 +86,54 @@ export async function sentToday(channel?: ContactMethod, messageIdLike?: string)
         eq(outreachMessages.status, "sent"),
         gte(outreachMessages.sentAt, startOfDay),
         channel ? eq(outreachMessages.channel, channel) : undefined,
-        messageIdLike ? like(outreachMessages.providerMessageId, messageIdLike) : undefined,
         env.OUTREACH_DRY_RUN ? undefined : eq(outreachMessages.dryRun, false),
       ),
     );
   return row?.n ?? 0;
 }
 
+/** Last slot handed out per sender in this process, so parallel leads can't both take the same free slot. */
+const lastPicked = new Map<EmailRoute, number>();
+
 /**
- * SMTP or the Gmails for the next email: SMTP gets SMTP_DAILY_CAP of dailyEmailCap, the Gmails the rest, and each
- * send goes to whichever has used the smaller share so both are spread over the day.
- * SMTP sends are told apart by their Message-ID (nodemailer ends it with the From domain, e.g. "@kyne.dev>").
+ * Which sender takes the next email. SMTP gets SMTP_DAILY_CAP of dailyEmailCap and the Gmails the rest; each keeps a
+ * gap of EMAIL_SPREAD_MINUTES / its cap between emails (pickEmailSlot). `noGap`: a person's manual send only respects
+ * the caps. SMTP sends are told apart by their Message-ID (nodemailer ends it with the From domain, e.g. "@kyne.dev>").
+ * Taking a slot reserves it.
  */
-async function emailVia(settings: Settings): Promise<"smtp" | "mailbox"> {
-  if (env.SMTP_DAILY_CAP <= 0 || !env.SMTP_HOST.trim() || mailboxes().length === 0) return "mailbox";
-  const smtpCap = Math.min(env.SMTP_DAILY_CAP, settings.limits.dailyEmailCap);
-  const gmailCap = settings.limits.dailyEmailCap - smtpCap;
-  const smtpSent = await sentToday("email", `%@${addressOf(env.MAIL_FROM).split("@")[1]}>`);
-  const gmailSent = (await sentToday("email")) - smtpSent;
-  if (gmailCap <= 0) return "smtp";
-  if (smtpSent >= smtpCap) return "mailbox";
-  return smtpSent / smtpCap <= gmailSent / gmailCap ? "smtp" : "mailbox";
+async function emailSlot(settings: Settings, noGap = false): Promise<EmailSlot> {
+  const total = settings.limits.dailyEmailCap;
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+  const isSmtp = sql<boolean>`coalesce(${outreachMessages.providerMessageId} like ${`%@${addressOf(env.MAIL_FROM).split("@")[1]}>`}, false)`;
+  const rows = await db
+    .select({ smtp: isSmtp, n: countDistinct(outreachMessages.leadId), last: sql<string | null>`max(${outreachMessages.sentAt})` })
+    .from(outreachMessages)
+    .where(
+      and(
+        eq(outreachMessages.status, "sent"),
+        eq(outreachMessages.channel, "email"),
+        gte(outreachMessages.sentAt, startOfDay),
+        env.OUTREACH_DRY_RUN ? undefined : eq(outreachMessages.dryRun, false),
+      ),
+    )
+    // By position: the same expression twice gets two bind params, which Postgres won't match.
+    .groupBy(sql`1`);
+  const stat = (smtp?: boolean) => {
+    const r = rows.filter((x) => smtp === undefined || x.smtp === smtp);
+    return { sent: r.reduce((s, x) => s + Number(x.n), 0), last: Math.max(0, ...r.map((x) => (x.last ? new Date(x.last).getTime() : 0))) };
+  };
+  const split = env.SMTP_DAILY_CAP > 0 && env.SMTP_HOST.trim() !== "" && mailboxes().length > 0;
+  const smtpCap = Math.min(env.SMTP_DAILY_CAP, total);
+  const routes: RouteState[] = split
+    ? [{ via: "smtp", cap: smtpCap, ...stat(true) }, { via: "mailbox", cap: total - smtpCap, ...stat(false) }]
+    : [{ via: mailboxes().length ? "mailbox" : "smtp", cap: total, ...stat() }];
+  for (const r of routes) r.last = Math.max(r.last, lastPicked.get(r.via) ?? 0);
+
+  const now = Date.now();
+  const slot = pickEmailSlot(routes, now, noGap);
+  if (slot.via) lastPicked.set(slot.via, now);
+  return slot;
 }
 
 /**
@@ -205,7 +233,13 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
   }
   // A scheduled run only uses the channels switched on; the rest wait for a person.
   // Emails have their own daily cap (deliverability), hard even for manual sends; forms only count toward dailyOutreachCap.
-  const emailRoom = !channels.includes("email") || (await sentToday("email")) < settings.limits.dailyEmailCap;
+  // Emails also keep a gap per sender (emailSlot); a person's manual send only respects the cap.
+  const slot = channels.includes("email") && (manual || settings.limits.autoEmail) ? await emailSlot(settings, manual) : null;
+  const emailRoom = !slot || slot.via !== null;
+  const heldWhy = () =>
+    emailRoom ? "auto-send email is off"
+    : slot && slot.via === null && !slot.capped ? `next email slot in ${slot.waitMin} min`
+    : `daily email cap of ${settings.limits.dailyEmailCap} reached`;
   const allowed = channels.filter((c) => (c === "form" ? manual || settings.limits.autoForm : (manual || settings.limits.autoEmail) && emailRoom));
   if (allowed.length === 0) {
     if (manual) {
@@ -213,9 +247,14 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
       await logEvent(lead.id, "outreach", "email_held", `Send refused: daily email cap of ${settings.limits.dailyEmailCap} reached. Still ready; goes out on a later run.`);
       return "capped";
     }
+    // Only the email gap is in the way: try this lead again once a sender is free.
+    if (slot && slot.via === null && !slot.capped) {
+      await releaseLead(lead.id, slot.waitMin);
+      return "skipped";
+    }
     // Email held and the form needs a person (captcha): hand the form over now, the email waits in the queue.
     if (lead.contactForm && !channels.includes("form")) {
-      const why = emailRoom ? "auto-send email is off" : `daily email cap of ${settings.limits.dailyEmailCap} reached`;
+      const why = heldWhy();
       const copy = await draftOutreach(lead, settings);
       const outcome = await handOff(lead, `Contact form has a captcha; email held (${why})`);
       await queueEmail(lead, copy.email, why);
@@ -229,9 +268,7 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
   const copy = await draftOutreach(lead, settings);
   // A usable email that this run holds back (cap full / auto-email off). If the lead leaves demo_ready below, it's
   // queued for a later run (sendQueuedEmail) so it isn't lost; if the lead comes back for a retry, it's tried then.
-  const held = channels.includes("email") && !allowed.includes("email")
-    ? (emailRoom ? "auto-send email is off" : `daily email cap of ${settings.limits.dailyEmailCap} reached`)
-    : null;
+  const held = channels.includes("email") && !allowed.includes("email") ? heldWhy() : null;
   const queueHeld = async () => {
     if (held) await queueEmail(lead, copy.email, held);
   };
@@ -241,7 +278,7 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
   let formLeft = !!lead.contactForm;
   // Every usable channel: a lead with a form and an email gets both.
   for (const channel of allowed) {
-    const attempt = channel === "form" ? await tryForm(lead, settings, copy.form) : await tryEmail(lead, copy.email, settings);
+    const attempt = channel === "form" ? await tryForm(lead, settings, copy.form) : await tryEmail(lead, copy.email, settings, slot?.via ?? undefined);
     if (attempt.ok) {
       sent.push({ channel, detail: attempt.detail });
       continue;
@@ -373,7 +410,7 @@ async function tryForm(lead: Lead, settings: Settings, draft: Draft): Promise<At
 let nextEmailAt = 0;
 
 /** Send one outreach email; never throws. */
-async function deliverEmail(leadId: number, to: string, subject: string, body: string, settings: Settings) {
+async function deliverEmail(leadId: number, to: string, subject: string, body: string, settings: Settings, via?: EmailRoute) {
   if (!env.OUTREACH_DRY_RUN) {
     const wait = nextEmailAt - Date.now();
     nextEmailAt = Math.max(Date.now(), nextEmailAt) + 20_000 + Math.random() * 20_000;
@@ -388,7 +425,7 @@ async function deliverEmail(leadId: number, to: string, subject: string, body: s
         unsubscribeUrl: unsubscribeUrl(leadId),
         replyTo: settings.sender.email || addressOf(env.MAIL_FROM),
       },
-      { via: await emailVia(settings) },
+      { via },
     );
     return { messageId, error: null };
   } catch (err) {
@@ -437,8 +474,11 @@ async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | 
       continue;
     }
     if (!inSendWindow(new Date(), limits, leadTimeZone(lead.address))) continue;
+    // Taken only now, so a queue with nothing sendable doesn't use up a sender's slot.
+    const slot = await emailSlot(settings);
+    if (!slot.via) return null;
 
-    const { messageId, error } = await deliverEmail(lead.id, msg.recipient!, msg.subject ?? "", msg.body, settings);
+    const { messageId, error } = await deliverEmail(lead.id, msg.recipient!, msg.subject ?? "", msg.body, settings, slot.via);
     await db
       .update(outreachMessages)
       .set({ status: error ? "failed" : "sent", providerMessageId: messageId, error, dryRun: env.OUTREACH_DRY_RUN, sentAt: error ? null : new Date() })
@@ -455,10 +495,10 @@ async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | 
   return null;
 }
 
-async function tryEmail(lead: Lead, draft: Draft, settings: Settings): Promise<Attempt> {
+async function tryEmail(lead: Lead, draft: Draft, settings: Settings, via?: EmailRoute): Promise<Attempt> {
   const to = recipientEmail(lead)!;
   const { subject, body } = draft;
-  const { messageId, error } = await deliverEmail(lead.id, to, subject, body, settings);
+  const { messageId, error } = await deliverEmail(lead.id, to, subject, body, settings, via);
   await db.insert(outreachMessages).values({
     leadId: lead.id,
     channel: "email",

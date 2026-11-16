@@ -147,7 +147,7 @@ npm run worker                      # cron worker (separate terminal)
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` | (empty) / `587` / `false` | SMTP for the email fallback. |
 | `MAIL_FROM` | `Hassan from Kyne.dev <hello@kyne.dev>` | From address. |
 | `MAILBOXES` | (empty) | Gmail accounts for outreach email: `a@gmail.com:app password,b@gmail.com:app password`. When set, emails rotate across them (From and Reply-To = that Gmail, display name from `MAIL_FROM`) instead of `SMTP_HOST`, and the `inbox` job reads each one over IMAP for replies and bounces. |
-| `SMTP_DAILY_CAP` | `0` | With `MAILBOXES` set, emails per UTC day that still go over `SMTP_HOST`; the Gmails get the rest of `dailyEmailCap`. Each send goes to whichever has used less of its share. `0` = all via Gmail. |
+| `SMTP_DAILY_CAP` | `0` | With `MAILBOXES` set, emails per UTC day that still go over `SMTP_HOST`; the Gmails get the rest of `dailyEmailCap`. Each send goes to whichever has used less of its share, and each sender keeps a gap of 150 min / its cap between emails (40/day = ~4 min, 15/day = 10 min), so a day's emails go out over ~2.5 hours. A person's manual send skips the gap. `0` = all via Gmail. |
 | `PLAYWRIGHT_HEADLESS` | `true` | Set to `false` to watch the browser fill forms locally. |
 | `AI_MOCK` | **`true`** | Use the built-in mock instead of the in-house model. Set to `false` once `AI_BASE_URL` is filled. |
 | `AI_BASE_URL` | (empty) | OpenAI-compatible base URL, e.g. `http://ai.internal:8000/v1`. Ledo calls `{AI_BASE_URL}/chat/completions`. |
