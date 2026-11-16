@@ -47,7 +47,7 @@ function decodeBasic(header: string | null): { user: string; password: string } 
 let warnedOpen = false;
 
 /** Paths an intern may open (prefix match). */
-const INTERN_PATHS = ["/social"];
+const INTERN_PATHS = ["/social", "/stats"];
 
 /** Continue with the identity headers set (and client-sent ones removed). */
 function pass(req: NextRequest, who?: { user: string; role: Role }): NextResponse {

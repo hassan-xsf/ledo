@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardPen, Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
+import { BarChart3, ClipboardPen, Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
 import { ApiError, call, login } from "../api";
 import { getStore, setStore } from "../storage";
 import { dmChannel, startDm } from "../dm";
@@ -7,6 +7,7 @@ import type { LeadCard, Me, Store } from "../types";
 import { Button, ErrorBox, Field, IconButton, Skeleton, Switch, copyText, cx, inputCls, leadPlatform, useToast } from "./ui";
 import { ThisPage, type Pinned } from "./ThisPage";
 import { QueueList, type Platform } from "./QueueList";
+import { Stats } from "./Stats";
 
 /** Live view of chrome.storage.local. */
 function useStore() {
@@ -187,12 +188,13 @@ function DisabledState() {
 
 /* ---------- signed-in main ---------- */
 
-type Tab = "page" | "queue" | "forms" | "mine";
+type Tab = "page" | "queue" | "forms" | "mine" | "stats";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "page", label: "This page", icon: <Sparkles className="h-[18px] w-[18px]" /> },
   { id: "queue", label: "Queue", icon: <Inbox className="h-[18px] w-[18px]" /> },
   { id: "forms", label: "Forms", icon: <ClipboardPen className="h-[18px] w-[18px]" /> },
   { id: "mine", label: "Mine", icon: <UserRound className="h-[18px] w-[18px]" /> },
+  { id: "stats", label: "Stats", icon: <BarChart3 className="h-[18px] w-[18px]" /> },
 ];
 
 function Main() {
@@ -291,7 +293,8 @@ function Main() {
               <ThisPage me={me} dm={dm} onDm={setDm} onNext={openNext} />
             </div>
             {/* Forms: open the contact page itself; This page then shows the Fill / Mark sent card. */}
-            {tab !== "page" &&
+            {tab === "stats" && <Stats />}
+            {tab !== "page" && tab !== "stats" &&
               (() => {
                 const t = tab === "queue" ? "ready" : tab;
                 return <QueueList key={tab} tab={t} platform={platforms[t]} setPlatform={(p) => setPlatforms((s) => ({ ...s, [t]: p }))} onOpen={openLead} />;

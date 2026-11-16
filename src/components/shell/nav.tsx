@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AtSign, LayoutDashboard, Megaphone, Menu, Send, Settings, Timer, Users, X } from "lucide-react";
+import { AtSign, BarChart3, LayoutDashboard, Megaphone, Menu, Send, Settings, Timer, Users, X } from "lucide-react";
 import { cn } from "@/components/cn";
 
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/social", label: "Social leads", icon: AtSign },
+  { href: "/stats", label: "Stats", icon: BarChart3 },
   { href: "/leads", label: "Website leads", icon: Users },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/jobs", label: "Jobs", icon: Timer },
@@ -56,7 +57,7 @@ function DryRunBadge({ dryRun }: { dryRun: boolean }) {
 function NavLinks({ pathname, onNavigate, intern }: { pathname: string; onNavigate?: () => void; intern: boolean }) {
   return (
     <ul className="flex flex-col gap-0.5">
-      {NAV.filter((n) => !intern || n.href === "/social").map(({ href, label, icon: Icon }) => {
+      {NAV.filter((n) => !intern || n.href === "/social" || n.href === "/stats").map(({ href, label, icon: Icon }) => {
         const active = isActive(pathname, href);
         return (
           <li key={href}>
