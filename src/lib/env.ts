@@ -36,6 +36,8 @@ const schema = z.object({
   PLAYWRIGHT_HEADLESS: bool(true),
   /** Gmail accounts that send outreach and get read for replies: "a@gmail.com:app password,b@gmail.com:app password". */
   MAILBOXES: z.string().default(""),
+  /** With MAILBOXES set: outreach emails per UTC day still sent over SMTP_HOST (0 = all go through Gmail). The Gmails get the rest of dailyEmailCap. */
+  SMTP_DAILY_CAP: z.coerce.number().int().min(0).default(0),
 
   AI_MOCK: bool(true),
   /** TheFreeLLM worker: POST {AI_ENDPOINT} { query, system, max_tokens, temperature }. Used instead of AI_BASE_URL when set. */

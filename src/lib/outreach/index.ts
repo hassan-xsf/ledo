@@ -1,11 +1,11 @@
-import { and, asc, countDistinct, eq, gte } from "drizzle-orm";
+import { and, asc, countDistinct, eq, gte, like } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
 import { claimLeads, isSuppressed, logEvent, MAX_ATTEMPTS, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
 import { getSettings, type Settings } from "@/lib/settings";
 import type { ContactMethod, JobOptions, JobResult, LeadStatus } from "@/lib/types";
-import { addressOf, sendEmail } from "./email";
+import { addressOf, mailboxes, sendEmail } from "./email";
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
 import { renderFormMessage, unsubscribeUrl, type RenderedMessage } from "./templates";
@@ -74,7 +74,7 @@ export function pacedCap(now: Date, limits: Pick<Settings["limits"], "sendWindow
  * Businesses contacted so far today (UTC); form + email to one lead counts once. In live mode only real sends count; in
  * dry-run mode dry-run sends count too, so the cap behaves the same in testing.
  */
-export async function sentToday(channel?: ContactMethod): Promise<number> {
+export async function sentToday(channel?: ContactMethod, messageIdLike?: string): Promise<number> {
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
   const [row] = await db
@@ -85,10 +85,27 @@ export async function sentToday(channel?: ContactMethod): Promise<number> {
         eq(outreachMessages.status, "sent"),
         gte(outreachMessages.sentAt, startOfDay),
         channel ? eq(outreachMessages.channel, channel) : undefined,
+        messageIdLike ? like(outreachMessages.providerMessageId, messageIdLike) : undefined,
         env.OUTREACH_DRY_RUN ? undefined : eq(outreachMessages.dryRun, false),
       ),
     );
   return row?.n ?? 0;
+}
+
+/**
+ * SMTP or the Gmails for the next email: SMTP gets SMTP_DAILY_CAP of dailyEmailCap, the Gmails the rest, and each
+ * send goes to whichever has used the smaller share so both are spread over the day.
+ * SMTP sends are told apart by their Message-ID (nodemailer ends it with the From domain, e.g. "@kyne.dev>").
+ */
+async function emailVia(settings: Settings): Promise<"smtp" | "mailbox"> {
+  if (env.SMTP_DAILY_CAP <= 0 || !env.SMTP_HOST.trim() || mailboxes().length === 0) return "mailbox";
+  const smtpCap = Math.min(env.SMTP_DAILY_CAP, settings.limits.dailyEmailCap);
+  const gmailCap = settings.limits.dailyEmailCap - smtpCap;
+  const smtpSent = await sentToday("email", `%@${addressOf(env.MAIL_FROM).split("@")[1]}>`);
+  const gmailSent = (await sentToday("email")) - smtpSent;
+  if (gmailCap <= 0) return "smtp";
+  if (smtpSent >= smtpCap) return "mailbox";
+  return smtpSent / smtpCap <= gmailSent / gmailCap ? "smtp" : "mailbox";
 }
 
 /**
@@ -363,13 +380,16 @@ async function deliverEmail(leadId: number, to: string, subject: string, body: s
     if (wait > 0) await pause(wait);
   }
   try {
-    const messageId = await sendEmail({
-      to,
-      subject,
-      text: body,
-      unsubscribeUrl: unsubscribeUrl(leadId),
-      replyTo: settings.sender.email || addressOf(env.MAIL_FROM),
-    });
+    const messageId = await sendEmail(
+      {
+        to,
+        subject,
+        text: body,
+        unsubscribeUrl: unsubscribeUrl(leadId),
+        replyTo: settings.sender.email || addressOf(env.MAIL_FROM),
+      },
+      { via: await emailVia(settings) },
+    );
     return { messageId, error: null };
   } catch (err) {
     return { messageId: null, error: err instanceof Error ? err.message : String(err) };

@@ -84,10 +84,10 @@ function unsubscribeHeaders(url: string | undefined): Record<string, string> {
  * turn (Reply-To that Gmail, so the inbox job sees the reply; a failing account passes to the next one), else from
  * MAIL_FROM over SMTP_HOST. With OUTREACH_DRY_RUN nothing is sent and a fake "dry-run-…" id is returned.
  */
-export async function sendEmail(input: SendEmailInput, opts: { force?: boolean } = {}): Promise<string> {
+export async function sendEmail(input: SendEmailInput, opts: { force?: boolean; via?: "smtp" | "mailbox" } = {}): Promise<string> {
   if (env.OUTREACH_DRY_RUN && !opts.force) return `dry-run-${randomUUID()}`;
   const boxes = mailboxes();
-  if (boxes.length === 0) return deliver(getTransport(), env.MAIL_FROM, input.replyTo, input);
+  if (boxes.length === 0 || opts.via === "smtp") return deliver(getTransport(), env.MAIL_FROM, input.replyTo, input);
   const name = /^"?([^"<]+?)"?\s*</.exec(env.MAIL_FROM)?.[1] ?? "";
   let lastError: unknown;
   for (let i = 0; i < boxes.length; i++) {
