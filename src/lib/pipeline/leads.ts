@@ -159,7 +159,8 @@ export async function claimLeads(status: LeadStatus, limit: number, leadId?: num
         or(isNull(leads.lockedAt), lte(leads.lockedAt, staleBefore)),
       ),
     )
-    .orderBy(leads.createdAt)
+    // Outreach: form leads first, or email-only leads waiting on a send slot fill every batch and forms never go out.
+    .orderBy(...(status === "demo_ready" ? [sql`${leads.contactForm} is null`] : []), leads.createdAt)
     .limit(limit)
     .for("update", { skipLocked: true });
 

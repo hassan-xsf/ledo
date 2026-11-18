@@ -18,14 +18,20 @@ let transport: Transporter | null = null;
 export interface Mailbox {
   user: string;
   pass: string;
+  /** Sender's first name for this account ("James"); replaces MAIL_FROM's first name in From and the email text. */
+  name?: string;
 }
 
-/** MAILBOXES="a@gmail.com:app pass,b@gmail.com:app pass". Spaces in the app password are dropped. */
+/** MAILBOXES="a@gmail.com:app pass,James=b@gmail.com:app pass". Spaces in the app password are dropped. */
 export function mailboxes(): Mailbox[] {
   return env.MAILBOXES.split(",")
     .map((entry) => {
-      const i = entry.indexOf(":");
-      return { user: entry.slice(0, i).trim().toLowerCase(), pass: entry.slice(i + 1).replace(/\s+/g, "") };
+      const eq = entry.indexOf("=");
+      const at = entry.indexOf("@");
+      const name = eq > 0 && eq < at ? entry.slice(0, eq).trim() : undefined;
+      const rest = name ? entry.slice(eq + 1) : entry;
+      const i = rest.indexOf(":");
+      return { user: rest.slice(0, i).trim().toLowerCase(), pass: rest.slice(i + 1).replace(/\s+/g, ""), name };
     })
     .filter((m) => m.user.includes("@") && m.pass);
 }
@@ -92,8 +98,11 @@ export async function sendEmail(input: SendEmailInput, opts: { force?: boolean; 
   let lastError: unknown;
   for (let i = 0; i < boxes.length; i++) {
     const m = boxes[nextMailbox++ % boxes.length];
+    // "Hassan from Kyne.dev" -> "James from Kyne.dev", and the sign-off in the text too, so From and body agree.
+    const first = name.split(/\s+/)[0];
+    const swap = (t: string) => (m.name && first ? t.replace(new RegExp(`\\b${first}\\b`, "g"), m.name) : t);
     try {
-      return await deliver(mailboxTransport(m), name ? `"${name}" <${m.user}>` : m.user, m.user, input);
+      return await deliver(mailboxTransport(m), name ? `"${swap(name)}" <${m.user}>` : m.user, m.user, { ...input, subject: swap(input.subject), text: swap(input.text) });
     } catch (err) {
       lastError = err;
     }

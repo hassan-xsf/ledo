@@ -83,7 +83,7 @@ export async function scrapeSite(
   const forms: ContactForm[] = [];
   let phone: string | null = null;
   const extract = (page: CrawledPage) => {
-    for (const email of extractEmails(page.$, page.html)) emails.add(email);
+    for (const email of extractEmails(page.$, page.html, domain)) emails.add(email);
     forms.push(...detectContactForms(page.$, page.url));
     phone ??= extractPhone(page.$);
   };

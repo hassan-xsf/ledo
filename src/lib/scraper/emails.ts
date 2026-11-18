@@ -95,8 +95,14 @@ function fromObfuscatedText(text: string): string[] {
   return out;
 }
 
-/** All plausible email addresses on a page, in document order, deduped and lowercased. */
-export function extractEmails($: CheerioAPI, html: string): string[] {
+const onSite = (domain: string, siteDomain: string) =>
+  domain === siteDomain || domain.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${domain}`);
+
+/**
+ * All plausible email addresses on a page, in document order, deduped and lowercased. With `siteDomain`, an address
+ * found only in raw source (CSS/JS: font licences, theme/builder credits) is kept only if it's on the site or webmail.
+ */
+export function extractEmails($: CheerioAPI, html: string, siteDomain?: string): string[] {
   const raw: string[] = [];
 
   $('a[href^="mailto:" i]').each((_, el) => {
@@ -112,8 +118,13 @@ export function extractEmails($: CheerioAPI, html: string): string[] {
   });
   for (const obj of jsonLdObjects($)) raw.push(...findJsonLdValues(obj, "email"));
 
-  raw.push(...(deobfuscateSource(html).match(EMAIL_RE) ?? []));
-  raw.push(...fromObfuscatedText(visibleText($, $.root().get(0)!)));
+  const text = visibleText($, $.root().get(0)!);
+  raw.push(...fromObfuscatedText(text));
+  raw.push(...(text.match(EMAIL_RE) ?? []));
+  for (const e of deobfuscateSource(html).match(EMAIL_RE) ?? []) {
+    const domain = e.toLowerCase().split("@")[1] ?? "";
+    if (!siteDomain || onSite(domain, siteDomain) || FREE_PROVIDERS.has(domain)) raw.push(e);
+  }
 
   const seen = new Set<string>();
   for (const candidate of raw) {
@@ -126,7 +137,7 @@ export function extractEmails($: CheerioAPI, html: string): string[] {
 function emailScore(email: string, siteDomain: string): number {
   const [local, domain] = email.split("@");
   let score = 0;
-  if (domain === siteDomain || domain.endsWith(`.${siteDomain}`) || siteDomain.endsWith(`.${domain}`)) score += 100;
+  if (onSite(domain, siteDomain)) score += 100;
   const role = ROLE_LOCALS.indexOf(local);
   if (role >= 0) score += 50 - role;
   if (FREE_PROVIDERS.has(domain)) score += 10;
