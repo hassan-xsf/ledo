@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { BarChart3, ClipboardPen, Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
+import { BarChart3, ClipboardPen, Ellipsis, Eye, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
 import { ApiError, call, login } from "../api";
 import { getStore, setStore } from "../storage";
 import { canComment, dmChannel, startDm } from "../dm";
@@ -188,10 +188,11 @@ function DisabledState() {
 
 /* ---------- signed-in main ---------- */
 
-type Tab = "page" | "queue" | "forms" | "mine" | "stats";
+type Tab = "page" | "queue" | "viewed" | "forms" | "mine" | "stats";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "page", label: "This page", icon: <Sparkles className="h-[18px] w-[18px]" /> },
   { id: "queue", label: "Queue", icon: <Inbox className="h-[18px] w-[18px]" /> },
+  { id: "viewed", label: "Viewed", icon: <Eye className="h-[18px] w-[18px]" /> },
   { id: "forms", label: "Forms", icon: <ClipboardPen className="h-[18px] w-[18px]" /> },
   { id: "mine", label: "Mine", icon: <UserRound className="h-[18px] w-[18px]" /> },
   { id: "stats", label: "Stats", icon: <BarChart3 className="h-[18px] w-[18px]" /> },
@@ -201,7 +202,7 @@ function Main() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("page");
-  const [platforms, setPlatforms] = useState<Record<"ready" | "mine" | "forms", Platform | "">>({ ready: "", mine: "", forms: "" });
+  const [platforms, setPlatforms] = useState<Record<"ready" | "mine" | "forms" | "viewed", Platform | "">>({ ready: "", mine: "", forms: "", viewed: "" });
   const toast = useToast();
 
   const loadMe = useCallback(async () => {
@@ -258,8 +259,9 @@ function Main() {
   // A website lead was a form: the next one comes from Forms. Social leads follow the Queue platform filter.
   async function openNext(from: LeadCard) {
     const forms = from.kind === "website";
-    const p = forms ? "" : from.platform === "facebook" ? "facebook" : platforms.ready; // Facebook comments run lead to lead
-    const { items } = await call<{ items: LeadCard[] }>(`/api/ext/queue?tab=${forms ? "forms" : "ready"}&platform=${p}`);
+    const qt = forms ? "forms" : from.viewedDemo ? "viewed" : "ready"; // a viewed-demo follow-up moves on to the next one
+    const p = forms ? "" : from.platform === "facebook" ? "facebook" : platforms[qt]; // Facebook comments run lead to lead
+    const { items } = await call<{ items: LeadCard[] }>(`/api/ext/queue?tab=${qt}&platform=${p}`);
     // Also filtered here, for a server that predates the platform param.
     const next = items.find((l) => !(l.kind === from.kind && l.id === from.id) && (!p || leadPlatform(l) === p));
     if (!next) return toast(forms ? "No contact forms left." : p ? `No ${p} leads left in the Queue.` : "Queue is empty. Nothing left to send.");

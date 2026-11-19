@@ -7,7 +7,7 @@ export async function GET(req: Request) {
   if (who instanceof Response) return who;
   const params = new URL(req.url).searchParams;
   const t = params.get("tab");
-  const tab: QueueTab = t === "mine" || t === "forms" ? t : "ready";
+  const tab: QueueTab = t === "mine" || t === "forms" || t === "viewed" ? t : "ready";
   const p = params.get("platform");
   const platform: QueuePlatform = p === "instagram" || p === "facebook" || p === "website" ? p : null;
   const { claimMinutes } = await getSetting("social");

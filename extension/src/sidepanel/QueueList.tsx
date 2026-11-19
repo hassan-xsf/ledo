@@ -7,7 +7,7 @@ import { Avatar, Button, ErrorBox, IconButton, PlatformIcon, Skeleton, StagePill
 // The platform filter is owned by the parent so "Open Next" can follow it.
 export function QueueList({
   tab, platform, setPlatform, onOpen,
-}: { tab: "ready" | "mine" | "forms"; platform: Platform | ""; setPlatform: (p: Platform | "") => void; onOpen: (l: LeadCard) => void }) {
+}: { tab: "ready" | "mine" | "forms" | "viewed"; platform: Platform | ""; setPlatform: (p: Platform | "") => void; onOpen: (l: LeadCard) => void }) {
   const [q, setQ] = useState("");
   const platforms = PLATFORMS[tab];
   const [items, setItems] = useState<LeadCard[] | null>(null);
@@ -120,6 +120,8 @@ export function QueueList({
                   ? "Nothing waiting. Every demo has been sent."
                   : tab === "forms"
                     ? "No contact forms waiting for a person."
+                    : tab === "viewed"
+                      ? "Nobody new has opened their demo yet."
                     : "You haven't recreated anything yet.")}
           </p>
         </div>
@@ -171,8 +173,9 @@ export type Platform = "instagram" | "facebook" | "website";
 const IG = { id: "instagram", label: "Instagram" } as const;
 const FB = { id: "facebook", label: "Facebook" } as const;
 // Queue is social only, Forms website only: no filter there.
-const PLATFORMS: Record<"ready" | "mine" | "forms", { id: Platform; label: string }[]> = {
+const PLATFORMS: Record<"ready" | "mine" | "forms" | "viewed", { id: Platform; label: string }[]> = {
   ready: [IG, FB],
+  viewed: [IG, FB],
   mine: [IG, FB, { id: "website", label: "Website" }],
   forms: [],
 };

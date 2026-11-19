@@ -702,7 +702,7 @@ export async function markSent(
 
 // ---------- queue ----------
 
-export type QueueTab = "ready" | "mine" | "forms";
+export type QueueTab = "ready" | "mine" | "forms" | "viewed";
 /** Queue filter; null = all. */
 export type QueuePlatform = "instagram" | "facebook" | "website" | null;
 
@@ -753,9 +753,9 @@ export async function queue(
   // Social leads only: website leads are contacted by the outreach bot (form/email), and the ones it can't send
   // are in Forms. Listing them here too let a person message a business the bot was about to contact.
   const free = or(isNull(socialLeads.claimedBy), eq(socialLeads.claimedBy, user), sql`${socialLeads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
-  // Plus contacted leads that just opened their demo (viewFollowUp), first.
+  // "viewed": contacted leads that just opened their demo (viewFollowUp), on their own tab.
   const viewed = and(eq(socialLeads.status, "contacted"), eq(socialLeads.viewFollowUp, "due"));
-  const where = and(or(inArray(socialLeads.status, ["ready", "demo_ready"]), viewed), free);
+  const where = and(tab === "viewed" ? viewed : inArray(socialLeads.status, ["ready", "demo_ready"]), free);
   const [s, counts] = await Promise.all([
     db.select().from(socialLeads).where(and(where, socialQ)).orderBy(sql`coalesce(${viewed}, false) desc`, desc(socialLeads.demoReadyAt)).limit(50),
     socialCounts(where),
