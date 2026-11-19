@@ -16,6 +16,7 @@ import type {
   ContactMethod,
   Branding,
   ContactForm,
+  SiteAudit,
   JobName,
   JobStatus,
   OutreachStatus,
@@ -84,6 +85,7 @@ export const leads = pgTable(
     primaryEmail: text("primary_email"),
     contactForm: jsonb("contact_form").$type<ContactForm | null>(),
     branding: jsonb("branding").$type<Branding | null>(),
+    siteAudit: jsonb("site_audit").$type<SiteAudit | null>(),
     scrapedAt: timestamp("scraped_at", { withTimezone: true }),
 
     // Phase 2: demo website

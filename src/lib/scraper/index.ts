@@ -50,10 +50,12 @@ async function scrapeLead(lead: Lead, useAi: boolean) {
     emails: result.emails,
     formsFound: result.forms.length,
     hasCaptcha: result.contactForm?.hasCaptcha ?? null,
+    siteScore: result.siteAudit?.score ?? null,
   };
   const scraped = {
     branding: result.branding,
     phone: lead.phone || result.phone,
+    siteAudit: result.siteAudit ?? lead.siteAudit,
     scrapedAt: new Date(),
   };
 

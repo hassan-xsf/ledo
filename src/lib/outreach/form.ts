@@ -98,7 +98,7 @@ export async function submitContactForm(
   const retry = await attempt(form, {
     ...values,
     phone: PLACEHOLDER_PHONE,
-    message: `${values.message}\n\nThe phone number above is a placeholder. You can reach me on ${values.phone}.`,
+    message: `${values.message}\n\nThe phone number above is a placeholder, so please reply by email.`,
   }, opts);
   return retry.ok ? { ...retry, confirmationText: `${retry.confirmationText ?? ""} (placeholder phone)`.trim() } : retry;
 }
@@ -300,6 +300,8 @@ async function fillKnownFields(page: Page, formEl: Locator, fields: ContactFormF
     const role = field.role === "unknown"
       ? inferRole(`${field.label ?? ""} ${field.name ?? ""} ${meta.label} ${meta.name}`, meta)
       : field.role;
+    // Our only number is Pakistani: leave optional phone boxes blank.
+    if (role === "phone" && !required) continue;
     // One odd control (a div behind a label, a detached node) shouldn't sink the whole form.
     if (await fillElement(el, meta, role, values, required).catch(() => false)) filled++;
     await pause();
@@ -355,6 +357,7 @@ async function fillTheRest(formEl: Locator, values: FormValues, everything = fal
     if (meta.type === "radio" || meta.value.trim() !== "") continue;
     if (!meta.required && /optional|promo|coupon|discount|referr?al code/i.test(meta.label)) continue;
     const role = inferRole(`${meta.label} ${meta.name}`, meta);
+    if (role === "phone" && !meta.required && !everything) continue;
     if (await fillElement(el, meta, role, values, true).catch(() => false)) filled++;
     await pause(80, 200);
   }

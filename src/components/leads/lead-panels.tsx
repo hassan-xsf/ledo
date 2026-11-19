@@ -76,6 +76,27 @@ export function BusinessPanel({ lead, campaign }: { lead: Lead; campaign: Campai
         <DefRow label="Scraped">
           <When value={lead.scrapedAt} />
         </DefRow>
+        <DefRow label="Site audit">
+          {lead.siteAudit ? (
+            <div className="text-xs">
+              <span className="num font-medium">{lead.siteAudit.score}</span>
+              <span className="text-subtle">/100 needs a redesign</span>
+              {lead.siteAudit.issues.length ? (
+                <ul className="mt-1 list-disc pl-4 text-muted">
+                  {lead.siteAudit.issues.map((i) => (
+                    <li key={i.code}>
+                      {i.text} <span className="num text-subtle">+{i.weight}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-1 text-subtle">No problems found; the site looks fine.</p>
+              )}
+            </div>
+          ) : (
+            <span className="text-subtle">Not audited</span>
+          )}
+        </DefRow>
       </dl>
     </Card>
   );
@@ -415,7 +436,8 @@ export function TimelinePanel({ events }: { events: LeadEvent[] }) {
                 <span
                   className={cn(
                     "relative mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-surface",
-                    isError ? "bg-tone-red" : e.toStatus ? "bg-accent" : "bg-border-strong",
+                    isError ? "bg-tone-red" : e.toStatus ? "bg-accent"
+                      : e.type === "demo_viewed" && !e.data?.likelyBot ? "bg-tone-green" : "bg-border-strong",
                   )}
                   aria-hidden
                 />

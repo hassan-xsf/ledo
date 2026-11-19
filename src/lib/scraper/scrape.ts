@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { aiAvailable } from "@/providers/ai";
 import { env } from "@/lib/env";
-import type { Branding, ContactForm } from "@/lib/types";
+import type { Branding, ContactForm, SiteAudit } from "@/lib/types";
 import { chooseContactForm, labelUnknownFields, pageKey, suggestContactPages, unvisitedLinks } from "./ai-assist";
 import { brandStylesheets, extractBranding, extractPhone, mergeBranding } from "./branding";
 import { crawlSite, fetchResource, type CrawledPage, type CrawlOptions } from "./crawl";
@@ -9,6 +9,7 @@ import { extractEmails, rankEmails } from "./emails";
 import { detectContactForms, pickBestForm } from "./forms";
 import { isSameSite } from "./html";
 import type { RobotsRules } from "./robots";
+import { auditSite, httpsWorks } from "./site-audit";
 
 export interface ScrapeResult {
   url: string;
@@ -25,11 +26,13 @@ export interface ScrapeResult {
   forms: ContactForm[];
   branding: Branding;
   phone: string | null;
+  /** Homepage redesign audit; null when the homepage wasn't fetched (robots). */
+  siteAudit: SiteAudit | null;
 }
 
 export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 
-function defaultOptions(): CrawlOptions {
+export function defaultOptions(): CrawlOptions {
   return {
     userAgent: env.SCRAPER_USER_AGENT,
     timeoutMs: env.SCRAPER_TIMEOUT_MS,
@@ -101,6 +104,7 @@ export async function scrapeSite(
   }
 
   let branding: Branding = {};
+  let siteAudit: SiteAudit | null = null;
   const [home, ...rest] = pages;
   if (home) {
     const stylesheets: string[] = [];
@@ -114,6 +118,7 @@ export async function scrapeSite(
       }
     }
     branding = extractBranding(home.$, home.url, stylesheets);
+    siteAudit = auditSite(home, home.url.startsWith("http:") ? await httpsWorks(home.url, opts) : undefined);
     for (const page of rest) {
       const { socials, services } = extractBranding(page.$, page.url);
       branding = mergeBranding(branding, { socials, services });
@@ -133,5 +138,6 @@ export async function scrapeSite(
     forms,
     branding,
     phone,
+    siteAudit,
   };
 }

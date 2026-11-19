@@ -57,7 +57,7 @@ export function unsubscribeUrl(leadId: number): string {
 /** Mailbox names that are a role, not a person. */
 const ROLE_MAILBOXES = new Set(
   (
-    "info contact contacts hello hi hey admin office mail email enquiries enquiry inquiries inquiry sales support " +
+    "info contact contacts hello hi hey howdy admin office mail email enquiries enquiry inquiries inquiry sales support " +
     "service services team help booking bookings bookkeeping quotes quote estimates estimate jobs careers hr " +
     "accounts accounting billing invoices orders shop store marketing media press web webmaster website noreply " +
     "no-reply reception frontdesk customerservice general business owner manager management design landscaping " +

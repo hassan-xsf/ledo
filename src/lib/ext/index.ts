@@ -480,6 +480,7 @@ async function runWebsite(id: number, user: string) {
         primaryEmail: result?.primaryEmail ?? emails[0] ?? null,
         contactForm: result?.contactForm ?? null,
         phone: lead.phone || result?.phone || null,
+        siteAudit: result?.siteAudit ?? lead.siteAudit,
         scrapedAt: new Date(),
       },
     });

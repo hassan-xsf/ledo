@@ -2,6 +2,7 @@ import { z } from "zod";
 import { handleBuilderCallback, parseBuilderResponse } from "@/lib/builder";
 import { env } from "@/lib/env";
 import { handleSocialBuilderCallback } from "@/lib/social/build";
+import { handleDemoView } from "@/lib/builder/views";
 import { bearerToken, matchesSecret } from "../../_lib/auth";
 import { errorMessage, jsonError } from "../../_lib/http";
 
@@ -57,6 +58,9 @@ function authorised(req: Request): boolean {
  * Social store demos call back on `?kind=social` (leadId is a social lead id)
  * and may also send `videoUrl` (screen recording) and `{ status|event: "viewed" }`
  * when the seller opens the demo.
+ *
+ * Without `kind`, `{ event: "viewed", slug|host, …visitor }` is a demo page view (Kyne Studio
+ * sends one per open): matched by demo slug, stored as a demo_viewed event (see lib/builder/views).
  */
 export async function POST(req: Request): Promise<Response> {
   if (!env.BUILDER_WEBHOOK_SECRET) return jsonError(503, "BUILDER_WEBHOOK_SECRET is not configured");
@@ -73,11 +77,20 @@ export async function POST(req: Request): Promise<Response> {
   const parsed = bodySchema.safeParse(unwrap(raw as Record<string, unknown>));
   if (!parsed.success) return jsonError(400, "Invalid payload", { issues: z.treeifyError(parsed.error) });
   const leadId = parsed.data.leadId ?? parsed.data.lead_id;
+  const social = new URL(req.url).searchParams.get("kind") === "social";
+  const viewed = parsed.data.event === "viewed" || parsed.data.status?.toLowerCase() === "viewed";
+  if (viewed && !social) {
+    try {
+      const outcome = await handleDemoView(parsed.data);
+      return Response.json(outcome, { status: outcome.ok ? 200 : 404 });
+    } catch (err) {
+      return jsonError(500, errorMessage(err));
+    }
+  }
   const result = parseBuilderResponse(raw);
   if (!result.jobId && !leadId) return jsonError(400, "jobId (or id) or leadId is required");
 
-  if (new URL(req.url).searchParams.get("kind") === "social") {
-    const viewed = parsed.data.event === "viewed" || parsed.data.status?.toLowerCase() === "viewed";
+  if (social) {
     if (!viewed && result.status === "pending") return Response.json({ ok: true, message: "Build still in progress; ignored" }, { status: 202 });
     try {
       const outcome = await handleSocialBuilderCallback({

@@ -204,9 +204,27 @@ export function extractJson(raw: string): unknown {
     const end = unfenced.lastIndexOf("}");
     if (start < 0 || end <= start) return null;
     try {
-      return JSON.parse(unfenced.slice(start, end + 1));
+      return JSON.parse(escapeRawNewlines(unfenced.slice(start, end + 1)));
     } catch {
       return null;
     }
   }
+}
+
+/** Models often put real line breaks inside JSON strings, which JSON.parse rejects; escape them. */
+export function escapeRawNewlines(json: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (const c of json) {
+    if (inString && !escaped && (c === "\n" || c === "\r" || c === "\t")) {
+      out += c === "\n" ? "\\n" : c === "\t" ? "\\t" : "";
+      continue;
+    }
+    if (inString && !escaped && c === '"') inString = false;
+    else if (!inString && c === '"') inString = true;
+    escaped = inString && !escaped && c === "\\";
+    out += c;
+  }
+  return out;
 }

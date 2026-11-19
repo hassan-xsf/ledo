@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { socialLeads, type SocialLead } from "@/db/schema";
 import { builderConfigured, demoUrlForSlug, getBuildStatus, requestBuild, statusPollingConfigured } from "@/lib/builder/client";
 import { BUILDER_CALLBACK_PATH, nextFreeSlug, takenLeadSlugs, takenSocialSlugs } from "@/lib/builder/request";
-import { BUILD_TIMEOUT_MINUTES } from "@/lib/builder";
+import { BUILD_TIMEOUT_MINUTES, BUILDER_DOWN } from "@/lib/builder";
 import { env } from "@/lib/env";
 import { slugify } from "@/lib/pipeline/leads";
 import { getSetting } from "@/lib/settings";
@@ -66,7 +66,8 @@ export async function runSocialBuildJob(opts: JobOptions = {}): Promise<JobResul
   const { buildBatch } = await getSetting("social");
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
 
-  for (const lead of await claimSocial("qualified", opts.limit ?? buildBatch, opts.leadId)) {
+  const batch = await claimSocial("qualified", opts.limit ?? buildBatch, opts.leadId);
+  for (const [i, lead] of batch.entries()) {
     result.processed++;
     try {
       const slug = await uniqueSocialSlug(lead);
@@ -86,6 +87,13 @@ export async function runSocialBuildJob(opts: JobOptions = {}): Promise<JobResul
       result.succeeded++;
     } catch (err) {
       result.failed++;
+      const message = err instanceof Error ? err.message : String(err);
+      // Builder/AI down isn't the lead's fault: pause the batch an hour without using up attempts (same as web builds).
+      if (BUILDER_DOWN.test(message)) {
+        await releaseSocial(batch.slice(i).map((l) => l.id), 60);
+        await logSocialEvent(lead.id, "retry", `Builder unavailable, retrying in 60m: ${message}`);
+        return { ...result, message: `Builder unavailable; social builds paused for an hour (${message.slice(0, 120)})` };
+      }
       await recordSocialFailure(lead, err);
     }
   }

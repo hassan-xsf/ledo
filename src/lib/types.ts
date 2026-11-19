@@ -126,6 +126,15 @@ export interface ContactForm {
   captchaType?: string;
 }
 
+/** How badly a lead's current site needs a redesign (src/lib/scraper/site-audit.ts). */
+export interface SiteAudit {
+  /** 0-100, higher = needs us more. */
+  score: number;
+  /** Heaviest first; `text` is a factual phrase safe to quote to the owner. */
+  issues: { code: string; text: string; weight: number }[];
+  checkedAt: string;
+}
+
 /** What every job processor returns. */
 export interface JobResult {
   processed: number;

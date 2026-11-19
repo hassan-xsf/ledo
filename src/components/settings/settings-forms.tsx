@@ -62,6 +62,7 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
         {num("outreachBatch", "Outreach batch", "Leads contacted per run.")}
         {num("sendWindowStartHour", "Send window start", "Hour 0-23, in the lead's local time (from its address; worker time if unknown).", 24)}
         {num("sendWindowEndHour", "Send window end", "Outreach stops at this hour.", 24)}
+        {num("minSiteScore", "Min site score", "Skip building demos for sites whose audit scored below this (0-100, higher = weaker site). 0 = off.", 100)}
       </div>
       <label className="flex items-center gap-2 text-[13px]">
         <Checkbox name="preferForm" defaultChecked={limits.preferForm} />

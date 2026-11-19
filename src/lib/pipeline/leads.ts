@@ -7,6 +7,8 @@ import type { JobOptions, JobResult, LeadStatus, PipelineStage } from "@/lib/typ
 export const LOCK_TTL_MINUTES = 15;
 /** Attempts per stage before a lead is marked failed (retryFailedLeads brings it back later). */
 export const MAX_ATTEMPTS = 3;
+/** Outreach order for leads without a site audit: about one minor issue's worth. */
+const UNAUDITED_SCORE = 15;
 
 /** Record a timeline event without changing status. */
 export async function logEvent(
@@ -160,7 +162,13 @@ export async function claimLeads(status: LeadStatus, limit: number, leadId?: num
       ),
     )
     // Outreach: form leads first, or email-only leads waiting on a send slot fill every batch and forms never go out.
-    .orderBy(...(status === "demo_ready" ? [sql`${leads.contactForm} is null`] : []), leads.createdAt)
+    // Then the weakest sites; unaudited leads count as UNAUDITED_SCORE, ahead of sites we checked and found fine.
+    .orderBy(
+      ...(status === "demo_ready"
+        ? [sql`${leads.contactForm} is null`, sql`coalesce((${leads.siteAudit}->>'score')::numeric, ${sql.raw(String(UNAUDITED_SCORE))}) desc`]
+        : []),
+      leads.createdAt,
+    )
     .limit(limit)
     .for("update", { skipLocked: true });
 

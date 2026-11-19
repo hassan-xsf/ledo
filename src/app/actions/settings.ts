@@ -77,6 +77,7 @@ const limitsSchema = z
     autoEmail: z.boolean(),
     sendWindowStartHour: hour,
     sendWindowEndHour: hour,
+    minSiteScore: z.coerce.number().int().min(0).max(100),
   })
   .refine((v) => v.sendWindowEndHour > v.sendWindowStartHour, {
     message: "End hour must be after start hour",
@@ -95,6 +96,7 @@ export async function saveLimits(_prev: ActionResult | null, fd: FormData): Prom
     autoEmail: fd.get("autoEmail") === "on",
     sendWindowStartHour: fd.get("sendWindowStartHour"),
     sendWindowEndHour: fd.get("sendWindowEndHour"),
+    minSiteScore: fd.get("minSiteScore"),
   });
   if (!parsed.success) return fail(zodMessage(parsed.error));
   try {

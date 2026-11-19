@@ -22,31 +22,35 @@ export const DEFAULT_SETTINGS = {
     phone: "",
   },
   emailTemplate: {
-    subject: "I rebuilt {{businessName}}'s website (free demo inside)",
+    subject: "Redesigned website for {{businessName}}",
     body: `Hey {{firstName}},
 
-Hassan here from Kyne.dev. I came across {{businessName}} and put together a redesigned version of your website using your own branding, so you can see what a refresh could look like.
+{{senderName}} here from {{senderCompany}}. I was looking at the {{businessName}} website and put together a redesigned version, built from your services, business details and reviews.
 
-Here's the demo website: {{demoUrl}}
+Here it is: {{demoUrl}}
 
-It's live and works on mobile. No strings attached.
+It's live and works well on phones. If text or WhatsApp is easier than email, send me your number and I'll message you there.
 
-If you're interested, you can WhatsApp me on {{senderWhatsapp}} or just reply to this email.
+Would you like me to set it up as your new site?
 
-Cheers,
+Thanks,
 {{senderName}}
-{{senderCompany}} · {{senderEmail}}
+{{senderCompany}}
 
 Don't want to hear from me again? {{unsubscribeUrl}}`,
   },
   /** Shorter copy for contact forms (no unsubscribe link, fits message boxes). */
   formTemplate: {
-    subject: "A redesigned website for {{businessName}}",
-    body: `Hey, Hassan here from Kyne.dev. I put together a redesigned version of the {{businessName}} website using your own branding, so you can see what a refresh could look like.
+    subject: "Redesigned website for {{businessName}}",
+    body: `Hi there,
 
-Here's the demo website: {{demoUrl}}
+{{senderName}} here from {{senderCompany}}. I was looking at your website and put together a redesigned version of the {{businessName}} site, built from your services, business details and reviews.
 
-If you're interested, you can WhatsApp me on {{senderWhatsapp}} or email me at {{senderEmail}}.
+Here it is: {{demoUrl}}
+
+You can reach me at {{senderEmail}}, or if text or WhatsApp is easier, leave your number and I'll message you there.
+
+Would you like me to set it up as your new site?
 
 Thanks,
 {{senderName}}`,
@@ -68,6 +72,8 @@ Thanks,
     /** Only send outreach between these local hours (worker's timezone). */
     sendWindowStartHour: 9,
     sendWindowEndHour: 17,
+    /** Build job disqualifies qualified leads whose site audit scored below this (0 = off; unaudited leads always build). */
+    minSiteScore: 0,
   },
   /**
    * Niches Ledo targets, each with the Kyne Studio theme family that builds it.

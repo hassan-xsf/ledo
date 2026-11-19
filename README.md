@@ -377,6 +377,8 @@ At least one of `jobId` and `leadId` is required. The lead is matched by `jobId`
 | `401` / `400` | Bad secret / bad payload. |
 | `503` | The webhook is disabled because `BUILDER_WEBHOOK_SECRET` is empty. |
 
+**Demo views.** Kyne Studio posts `{ "event": "viewed", "slug", "host", "ip", "city", "asOrganization", "userAgent", …, "likelyBot", "botReason" }` (same auth, no `kind`) each time a demo page is opened. The lead (or social lead) is matched by demo slug and a `demo_viewed` event is stored with all visitor data. A real view (not a bot, scanner or `self`) sends an hNotis push, at most one per lead per 6 hours (`src/lib/builder/views.ts`).
+
 A failed build sends the lead back to `qualified`, so it is retried with backoff (3 attempts). A build still pending after 60 minutes counts as failed.
 
 ---

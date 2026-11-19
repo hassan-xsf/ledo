@@ -22,7 +22,7 @@ export const BUILD_TIMEOUT_MINUTES = 60;
 const POLL_RETRY_MINUTES = 2;
 const POLL_BATCH = 20;
 /** The builder (or its AI router) is down, overloaded or out of quota: every lead would fail the same way. */
-const BUILDER_DOWN = /all providers unavailable|AI HTTP (429|5\d\d)|Builder API (unreachable|429|5\d\d)/i;
+export const BUILDER_DOWN =/all providers unavailable|AI HTTP (429|5\d\d)|Builder API (unreachable|429|5\d\d)/i;
 /** One slow build; the lead itself may be fine. */
 const BUILD_TIMEOUT = /Builder API timed out/i;
 
@@ -41,6 +41,16 @@ export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
     try {
       if (await isSuppressed([...lead.emails, lead.primaryEmail, lead.domain])) {
         await transitionLead(lead, "suppressed", { stage: "build", message: "On the suppression list; skipped build" });
+        continue;
+      }
+      // A person running one lead by hand overrides the filter.
+      const score = lead.siteAudit?.score;
+      if (!opts.leadId && limits.minSiteScore > 0 && score != null && score < limits.minSiteScore) {
+        await transitionLead(lead, "disqualified", {
+          stage: "build",
+          message: `Site audit scored ${score}, below the minimum of ${limits.minSiteScore}: the current site looks fine, so no demo`,
+          data: { siteScore: score, minSiteScore: limits.minSiteScore },
+        });
         continue;
       }
       await buildLead(lead);
