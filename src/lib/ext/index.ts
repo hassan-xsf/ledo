@@ -731,7 +731,10 @@ export async function queue(
     if ((await sentToday()) >= limits.dailyOutreachCap) return { items: [], note: `Daily cap of ${limits.dailyOutreachCap} reached. More tomorrow.`, counts: {} };
     const free = or(isNull(leads.claimedBy), eq(leads.claimedBy, user), sql`${leads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
     const where = and(eq(leads.status, "handoff"), free);
-    const [rows, website] = await Promise.all([db.select().from(leads).where(and(where, webQ)).orderBy(leads.demoReadyAt).limit(50), webCount(where)]);
+    // Skipped-for-now forms (deferForm) go last, oldest skip first.
+    const deferred = sql`${leads.claimedBy} is null and ${leads.claimedAt} is not null`;
+    const order = [deferred, sql`case when ${deferred} then ${leads.claimedAt} end`, leads.demoReadyAt];
+    const [rows, website] = await Promise.all([db.select().from(leads).where(and(where, webQ)).orderBy(...order).limit(50), webCount(where)]);
     return { items: rows.map(websiteCard), counts: { website } };
   }
 
@@ -828,6 +831,17 @@ export async function skipForm(id: number, user: string, reason: string): Promis
   if (holder) return { ok: false, status: 409, error: `${holder} is already sending this form` };
   const message = `Skipped by ${user}: ${reason}`;
   await transitionLead(l, "failed", { stage: "outreach", message, patch: { lastError: message, claimedBy: null, claimedAt: null }, data: { by: user } });
+  return { ok: true, lead: (await loadCard("website", id))! };
+}
+
+/** Skip for now: release the form and send it to the back of the Forms queue (claimedBy null + claimedAt set = pushed back). */
+export async function deferForm(id: number, user: string): Promise<{ ok: true; lead: LeadCard } | Fail> {
+  const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
+  if (!l) return { ok: false, status: 404, error: "Lead not found" };
+  if (l.status !== "handoff") return { ok: false, status: 409, error: `Lead is ${l.status}` };
+  const holder = heldByOther(l, user, await claimMinutes());
+  if (holder) return { ok: false, status: 409, error: `${holder} is already sending this form` };
+  await db.update(leads).set({ claimedBy: null, claimedAt: new Date() }).where(eq(leads.id, id));
   return { ok: true, lead: (await loadCard("website", id))! };
 }
 

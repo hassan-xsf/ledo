@@ -576,7 +576,7 @@ function LeadView({
 
         {building ? <Stepper lead={lead} /> : lead.demoUrl && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
 
-        {handoff && !claimedByOther && <FormHandoff lead={lead} onLead={onLead} />}
+        {handoff && !claimedByOther && <FormHandoff lead={lead} onLead={onLead} onNext={onNext} />}
 
         {canMessage && (
           <div className="space-y-2.5 pt-1">
@@ -675,11 +675,11 @@ function LeadView({
 
 const SKIP_REASONS = ["Form is broken", "Site is down", "No form on the site", "Not a real business"];
 
-function FormHandoff({ lead, onLead }: { lead: LeadCard; onLead: (l: LeadCard) => void }) {
+function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: LeadCard) => void; onNext: (from: LeadCard) => Promise<void> }) {
   const toast = useToast();
   const [data, setData] = useState<{ form: ContactForm; values: FormValues } | null>(null);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"load" | "fill" | "sent" | "skip" | null>("load");
+  const [busy, setBusy] = useState<"load" | "fill" | "sent" | "skip" | "later" | null>("load");
   const [error, setError] = useState<string | null>(null);
   const [skipping, setSkipping] = useState(false);
   const [reason, setReason] = useState("");
@@ -755,6 +755,20 @@ function FormHandoff({ lead, onLead }: { lead: LeadCard; onLead: (l: LeadCard) =
     setBusy(null);
   }
 
+  // Like Insta/FB Skip, but the form stays in Forms: it moves to the back of the line and the next one opens.
+  async function later() {
+    setBusy("later");
+    setError(null);
+    try {
+      const r = await call<{ lead: LeadCard }>(`/api/ext/leads/website/${lead.id}/skip`, { body: { later: true } });
+      toast("Skipped. It's now last in Forms.");
+      await onNext(r.lead);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
   if (busy === "load") return <Skeleton className="h-40" />;
   if (!data)
     return (
@@ -791,9 +805,14 @@ function FormHandoff({ lead, onLead }: { lead: LeadCard; onLead: (l: LeadCard) =
       )}
       <textarea className={cx(inputCls, "min-h-[140px] resize-y leading-5")} value={text} onChange={(e) => setText(e.target.value)} aria-label="Message" />
       {error && <ErrorBox>{error}</ErrorBox>}
-      <Button className="w-full" onClick={markSent} loading={busy === "sent"} disabled={!!busy || !text.trim()}>
-        {busy !== "sent" && <Send className="h-4 w-4" />} Mark sent
-      </Button>
+      <div className="grid grid-cols-2 gap-2">
+        <Button onClick={markSent} loading={busy === "sent"} disabled={!!busy || !text.trim()}>
+          {busy !== "sent" && <Send className="h-4 w-4" />} Mark sent
+        </Button>
+        <Button onClick={later} loading={busy === "later"} disabled={!!busy}>
+          {busy !== "later" && <SkipForward className="h-4 w-4" />} Skip
+        </Button>
+      </div>
       {!skipping ? (
         <Button variant="ghost" className="w-full" onClick={() => setSkipping(true)} disabled={!!busy}>
           <SkipForward className="h-4 w-4" /> Can't send it
