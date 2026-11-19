@@ -9,3 +9,5 @@ next-env.d.ts
 /screenshots
 /.playwright-mcp
 .env
+.env.*
+!.env.example
