@@ -95,7 +95,11 @@ assert.equal(
 }
 
 {
-  const { composeDraft, hookOf } = await import("./draft");
+  const { composeComment, composeDraft, hookOf, checkSocialDraft } = await import("./draft");
+  // Facebook comment: no greeting, no sign-off, link inline, ends on a question, short enough to pass the comment cap.
+  const fb = composeComment(hookOf("great work on the Memphis sprinkler install.", ".")!, { demoUrl: "https://x-demo.kyne.dev" });
+  assert.equal(fb, "Great work on the Memphis sprinkler install. I made you a free demo website from your posts: https://x-demo.kyne.dev Want me to send over the details?");
+  assert.equal(checkSocialDraft(fb, "https://x-demo.kyne.dev", false, 280), null);
   assert.equal(hookOf("Hey! Saw your project with Sarico — great work. I built a fresh version of your site at https://x-demo.kyne.dev."), "Saw your project with Sarico, great work. I built a fresh version of your site at:");
   assert.equal(hookOf("Hi"), null);
   const msg = composeDraft("Loved the patio project:", { demoUrl: "https://x-demo.kyne.dev" }, { sender: { name: "Hassan", company: "Kyne.dev", email: "", whatsapp: "", website: "", phone: "" } });

@@ -32,6 +32,7 @@ import {
 } from "@/lib/queries/social";
 import { getSettings } from "@/lib/settings";
 import { renderSocial } from "@/lib/social/draft";
+import { viewFollowUpDraft, viewFollowUpDue } from "@/lib/social/sent";
 import { SOCIAL_STATUSES, type SocialChannel } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -150,7 +151,7 @@ async function Queue({ tab, user }: { tab: QueueTab; user: string }) {
       {rows.map((l) => {
         const channel = (l.channel ?? "instagram") as SocialChannel;
         const rendered = renderSocial(l, channel, tab === "followups" ? "follow_up" : "initial", settings);
-        const draft = tab === "send" ? (l.draft ?? rendered.body) : tab === "waiting" ? (sent.get(l.id)?.body ?? l.draft ?? "") : rendered.body;
+        const draft = tab === "send" ? (l.draft ?? rendered.body) : tab === "waiting" ? (sent.get(l.id)?.body ?? l.draft ?? "") : viewFollowUpDue(l) ? viewFollowUpDraft(l, settings) : rendered.body;
         const mode: QueueMode = tab;
         return <QueueRow key={l.id} lead={toQueueLead(l, replies.get(l.id))} mode={mode} draft={draft} subject={rendered.subject} user={user} />;
       })}

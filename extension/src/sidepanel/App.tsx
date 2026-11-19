@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { BarChart3, ClipboardPen, Ellipsis, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
 import { ApiError, call, login } from "../api";
 import { getStore, setStore } from "../storage";
-import { dmChannel, startDm } from "../dm";
+import { canComment, dmChannel, startDm } from "../dm";
 import type { LeadCard, Me, Store } from "../types";
 import { Button, ErrorBox, Field, IconButton, Skeleton, Switch, copyText, cx, inputCls, leadPlatform, useToast } from "./ui";
 import { ThisPage, type Pinned } from "./ThisPage";
@@ -228,14 +228,26 @@ function Main() {
   const [dm, setDm] = useState<Pinned | null>(null);
   async function openLead(l: LeadCard) {
     const ch = l.stage === "ready" ? dmChannel(l) : null;
-    if (!ch) return goTo(l.contactForm?.pageUrl ?? l.url);
+    if (!ch) {
+      // Facebook: just open their page; This page's Post comment button does the commenting (one press = one comment).
+      await goTo(l.contactForm?.pageUrl ?? l.url);
+      if (canComment(l)) {
+        const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (t?.id != null) setDm({ tabId: t.id, kind: l.kind, id: l.id });
+      }
+      return;
+    }
     const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
     const tabId = t?.id ?? (await chrome.tabs.create({ url: "about:blank" })).id!;
     setDm({ tabId, kind: l.kind, id: l.id });
     setTab("page");
     try {
       toast(`Opening ${l.name}'s chat…`);
-      await startDm(tabId, l, ch, copyText);
+      const skipped = await startDm(tabId, l, ch, copyText);
+      if (skipped) {
+        toast(`${l.name} has no Message button. ${skipped.stage === "skipped" ? "Skipped." : "Moving on."}`);
+        return await openNext(skipped);
+      }
       toast("Message typed. Check it and press Send. Ledo marks it sent.");
     } catch (e) {
       toast((e as Error).message, "error");
@@ -246,7 +258,7 @@ function Main() {
   // A website lead was a form: the next one comes from Forms. Social leads follow the Queue platform filter.
   async function openNext(from: LeadCard) {
     const forms = from.kind === "website";
-    const p = forms ? "" : platforms.ready;
+    const p = forms ? "" : from.platform === "facebook" ? "facebook" : platforms.ready; // Facebook comments run lead to lead
     const { items } = await call<{ items: LeadCard[] }>(`/api/ext/queue?tab=${forms ? "forms" : "ready"}&platform=${p}`);
     // Also filtered here, for a server that predates the platform param.
     const next = items.find((l) => !(l.kind === from.kind && l.id === from.id) && (!p || leadPlatform(l) === p));

@@ -30,6 +30,7 @@ export type LeadCard = {
   contactedAt: string | null;
   contactedBy: string | null;
   createdAt: string;
+  viewedDemo?: boolean; // contacted social lead that opened its demo: stage "ready", draft is the follow-up
   contactForm?: ContactForm; // handoff leads only: the form a person finishes
 };
 

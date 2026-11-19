@@ -32,7 +32,7 @@ export function TemplateEditor({
   sample,
   hideKeys = [],
 }: {
-  settingKey: "emailTemplate" | "formTemplate";
+  settingKey: "emailTemplate" | "formTemplate" | "followUpTemplate";
   subject: string;
   body: string;
   sample: Record<string, string>;

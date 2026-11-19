@@ -9,6 +9,8 @@ import { chooseChannel, linkTypeOf, sortedPosts } from "./signals";
 /** social-draft: pick the channel and write the message the intern will send. */
 
 const MAX_CHARS = 700;
+/** A Facebook comment stays short: ~40 words. */
+const MAX_COMMENT_CHARS = 280;
 
 export function socialVars(lead: SocialLead, settings: Pick<Settings, "sender">): Record<string, string> {
   const { sender } = settings;
@@ -28,10 +30,11 @@ export function socialVars(lead: SocialLead, settings: Pick<Settings, "sender">)
 export function templateFor(channel: SocialChannel, kind: "initial" | "follow_up", settings: Pick<Settings, "socialTemplates">): string {
   const t = settings.socialTemplates;
   if (kind === "follow_up") return t.followUp;
-  return channel === "email" ? t.email : t[channel];
+  // Messenger is only ever a Facebook lead, which is contacted by commenting on their latest post.
+  return channel === "email" ? t.email : channel === "messenger" ? t.facebookComment : t[channel];
 }
 
-/** Facebook leads always get the short comment, whatever app it's sent on (email aside). */
+/** Facebook leads always get the short public comment, whatever app it's sent on (email aside). */
 export const isComment = (lead: Pick<SocialLead, "platform">, channel: SocialChannel) => channel === "messenger" || (lead.platform === "facebook" && channel !== "email");
 
 export function renderSocial(lead: SocialLead, channel: SocialChannel, kind: "initial" | "follow_up", settings: Settings) {
@@ -60,10 +63,10 @@ export function ownWebsite(lead: Pick<SocialLead, "externalUrls">): string | nul
 const NO_SITE_CLAIM = /\b(?:don'?t|do not|doesn'?t|does not)\s+(?:yet\s+)?have\s+(?:a|any)\s+website|\bno\s+website\b|\bwithout\s+a\s+website\b|\bwebsite\s+yet\b/i;
 
 /** What's wrong with an AI draft, or null if it can be used. */
-export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = false): string | null {
+export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = false, maxChars = MAX_CHARS): string | null {
   if (!demoUrl || !text.includes(demoUrl)) return "demo link missing";
   if (hasWebsite && NO_SITE_CLAIM.test(text)) return "says they have no website, but they do";
-  if (text.length > MAX_CHARS) return `too long (${text.length} chars)`;
+  if (text.length > maxChars) return `too long (${text.length} chars)`;
   if (/\{\{|\[(?:your|name|handle|business)[^\]]*\]/i.test(text)) return "placeholder left in";
   if (/[—–]|\s-\s/.test(text)) return "dash in text";
   return null;
@@ -73,7 +76,7 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
   const vars = socialVars(lead, settings);
   const posts = sortedPosts(lead.posts).slice(0, 5);
   const site = ownWebsite(lead);
-  const comment = isComment(lead, channel); // Facebook: a short "great work on ..." note, written to work as a comment too
+  const comment = isComment(lead, channel); // Facebook: a short public "great work on ..." comment on their latest post
   const text = await askText({
     task: "write_social",
     system: comment ? commentSystem(settings, site) : [
@@ -106,8 +109,8 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
   });
   const hook = text ? hookOf(text, comment ? "." : ":") : null;
   if (!hook) return null;
-  const message = comment ? composeComment(hook, vars, settings) : composeDraft(hook, vars, settings);
-  return checkSocialDraft(message, vars.demoUrl, !!site) ? null : message;
+  const message = comment ? composeComment(hook, vars) : composeDraft(hook, vars, settings);
+  return checkSocialDraft(message, vars.demoUrl, !!site, comment ? MAX_COMMENT_CHARS : MAX_CHARS) ? null : message;
 }
 
 /** Fixed part of every DM: reply offer. The demo is already live, so never ask to "see it live". */
@@ -118,23 +121,18 @@ export function composeDraft(hook: string, vars: Record<string, string>, setting
   return `Hey!\n\n${hook}\n${vars.demoUrl}\n\n${CLOSING}\n\n${settings.sender.name}, ${settings.sender.company}`;
 }
 
-/** Facebook: short enough to paste as a comment or send as a message. */
-export function composeComment(hook: string, vars: Record<string, string>, settings: Pick<Settings, "sender">): string {
-  return `Hey, ${hook}
-
-Here's a free website I built for you from your posts:
-${vars.demoUrl}
-
-${settings.sender.name}, ${settings.sender.company}`;
+/** Facebook: one public comment on their latest post. No greeting, sign-off, phone or pricing; ends on a light question. */
+export function composeComment(hook: string, vars: Record<string, string>): string {
+  return `${hook.charAt(0).toUpperCase()}${hook.slice(1)} I made you a free demo website from your posts: ${vars.demoUrl} Want me to send over the details?`;
 }
 
 function commentSystem(settings: Settings, site: string | null): string {
   return [
-    `You write one short sentence for ${settings.sender.name} (${settings.sender.company}) to say to a small business on Facebook, in a comment or message on their page. Code adds the greeting, the website link and the sign-off.`,
+    `You write one short sentence for ${settings.sender.name} (${settings.sender.company}) to post as a public comment on a small business's latest Facebook post. Code adds the demo link and a short question after it.`,
     "The sentence must start with 'great work on' and name one true, specific project or thing from their posts, like a person reacting to that post, for example: great work on the Memphis sprinkler install.",
     site ? "Never say or hint that they have no website, and never criticise their current one." : "",
     `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts use. Never invent facts.`,
-    "Under 20 words, lowercase start, ends with a full stop. No link, greeting, sign-off, dashes, hashtags, emoji or placeholders.",
+    "Under 20 words, lowercase start, ends with a full stop. Friendly and public appropriate: no sales pitch, prices, phone numbers or ALL CAPS. No link, greeting, sign-off, dashes, hashtags, emoji or placeholders.",
     settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
   ]
     .filter(Boolean)

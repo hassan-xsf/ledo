@@ -15,7 +15,7 @@ import { aiDraft, renderSocial, runSocialDraftJob } from "@/lib/social/draft";
 import { profilePatch } from "@/lib/social/enrich";
 import { logSocialEvent, normalizeHandle, profileUrl, transitionSocial } from "@/lib/social/leads";
 import { aiVerdict } from "@/lib/social/qualify";
-import { claimSocial, heldBy, recordSocialSent } from "@/lib/social/sent";
+import { claimSocial, heldBy, recordSocialSent, viewFollowUpDraft, viewFollowUpDue } from "@/lib/social/sent";
 import { chooseChannel } from "@/lib/social/signals";
 import { SOCIAL_CHANNELS, type Branding, type ContactForm, type SocialAiVerdict, type SocialChannel, type SocialPost } from "@/lib/types";
 import { aiAvailable } from "@/providers/ai";
@@ -112,6 +112,8 @@ export interface LeadCard {
   contactedAt: string | null;
   contactedBy: string | null;
   createdAt: string;
+  /** Opened the demo after our message: top of the queue, the draft is the follow-up. */
+  viewedDemo?: boolean;
   /** Handoff leads only: the form a person finishes in the extension. */
   contactForm?: ContactForm;
 }
@@ -187,6 +189,7 @@ export function socialCard(l: SocialLead): LeadCard {
       case "ready":
         return ["ready", "Demo is live, message drafted"];
       case "contacted":
+        if (viewFollowUpDue(l)) return ["ready", "Viewed the demo: send the follow-up"];
         return ["contacted", `Messaged${l.contactedBy ? ` by ${l.contactedBy}` : ""}`];
       case "replied":
         return ["replied", "They replied"];
@@ -211,7 +214,7 @@ export function socialCard(l: SocialLead): LeadCard {
     stage,
     stageLabel: label,
     demoUrl: l.demoUrl,
-    draftReady: l.status === "ready" && !!l.draft,
+    draftReady: (l.status === "ready" && !!l.draft) || viewFollowUpDue(l),
     channel: l.channel ?? (l.demoUrl ? chooseChannel(l) : null),
     followers: l.followers,
     niche: l.ai?.niche ?? l.category,
@@ -220,6 +223,7 @@ export function socialCard(l: SocialLead): LeadCard {
     contactedAt: iso(l.contactedAt),
     contactedBy: l.contactedBy,
     createdAt: l.createdAt.toISOString(),
+    ...(viewFollowUpDue(l) ? { viewedDemo: true } : {}),
   };
 }
 
@@ -638,7 +642,7 @@ async function draftRaw(
 
   const useAi = kindOfMsg === "initial" && channel !== "email" && settings.ai.personalizeMessages && aiAvailable();
   const ai = useAi ? await aiDraft(l, channel, settings) : null;
-  const text = ai ?? renderSocial(l, channel, kindOfMsg, settings).body;
+  const text = ai ?? (viewFollowUpDue(l) ? viewFollowUpDraft(l, settings) : renderSocial(l, channel, kindOfMsg, settings).body);
   if (kindOfMsg === "initial" && (l.status === "ready" || l.status === "demo_ready")) {
     await db.update(socialLeads).set({ draft: text, channel, draftBy: ai ? "ai" : "template" }).where(eq(socialLeads.id, id));
   }
@@ -749,13 +753,19 @@ export async function queue(
   // Social leads only: website leads are contacted by the outreach bot (form/email), and the ones it can't send
   // are in Forms. Listing them here too let a person message a business the bot was about to contact.
   const free = or(isNull(socialLeads.claimedBy), eq(socialLeads.claimedBy, user), sql`${socialLeads.claimedAt} < now() - make_interval(mins => ${claimMinutes})`);
-  const where = and(inArray(socialLeads.status, ["ready", "demo_ready"]), free);
+  // Plus contacted leads that just opened their demo (viewFollowUp), first.
+  const viewed = and(eq(socialLeads.status, "contacted"), eq(socialLeads.viewFollowUp, "due"));
+  const where = and(or(inArray(socialLeads.status, ["ready", "demo_ready"]), viewed), free);
   const [s, counts] = await Promise.all([
-    db.select().from(socialLeads).where(and(where, socialQ)).orderBy(desc(socialLeads.demoReadyAt)).limit(50),
+    db.select().from(socialLeads).where(and(where, socialQ)).orderBy(sql`coalesce(${viewed}, false) desc`, desc(socialLeads.demoReadyAt)).limit(50),
     socialCounts(where),
   ]);
-  return { items: s.map(socialCard).sort((a, b) => Number(b.draftReady) - Number(a.draftReady)), counts };
+  return { items: s.map(socialCard).sort(queueOrder), counts };
 }
+
+/** Viewed-demo follow-ups first, then leads with a draft ready (sort is stable, so the DB order stays within each). */
+export const queueOrder = (a: Pick<LeadCard, "viewedDemo" | "draftReady">, b: Pick<LeadCard, "viewedDemo" | "draftReady">) =>
+  Number(!!b.viewedDemo) - Number(!!a.viewedDemo) || Number(b.draftReady) - Number(a.draftReady);
 
 /** Lead totals per platform for a queue tab. */
 export type QueueCounts = Partial<Record<"instagram" | "facebook" | "website", number>>;
@@ -764,7 +774,7 @@ export type QueueCounts = Partial<Record<"instagram" | "facebook" | "website", n
 export async function removeLead(kind: "website" | "social", id: number): Promise<{ ok: true } | Fail> {
   const card = await loadCard(kind, id);
   if (!card) return { ok: false, status: 404, error: "Lead not found" };
-  if (["contacted", "replied", "closed"].includes(card.stage)) return { ok: false, status: 409, error: "Already contacted, can't remove" };
+  if (["contacted", "replied", "closed"].includes(card.stage) || card.viewedDemo) return { ok: false, status: 409, error: "Already contacted, can't remove" };
   if (kind === "website") await db.delete(leads).where(eq(leads.id, id));
   else await db.delete(socialLeads).where(eq(socialLeads.id, id));
   return { ok: true };

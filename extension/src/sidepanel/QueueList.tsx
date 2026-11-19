@@ -126,7 +126,7 @@ export function QueueList({
       ) : (
         <ul className="animate-fade-in divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-surface">
           {items?.map((l) => {
-            const removable = !["contacted", "replied", "closed"].includes(l.stage);
+            const removable = !["contacted", "replied", "closed"].includes(l.stage) && !l.viewedDemo;
             return (
               <li key={`${l.kind}:${l.id}`} className="group/row relative flex items-center">
                 <Row lead={l} removable={removable} onClick={() => onOpen(l)} />
@@ -177,6 +177,12 @@ const PLATFORMS: Record<"ready" | "mine" | "forms", { id: Platform; label: strin
   forms: [],
 };
 
+export const ViewedDemo = () => (
+  <span title="Opened their demo: send the follow-up" className="shrink-0 rounded bg-tone-amber/10 px-1.5 text-2xs font-medium text-tone-amber ring-1 ring-tone-amber/25">
+    Viewed demo
+  </span>
+);
+
 function Row({ lead, removable, onClick }: { lead: LeadCard; removable: boolean; onClick: () => void }) {
   const followers = fmtFollowers(lead.followers);
   const sub = lead.kind === "website" ? lead.domain : lead.handle ? `@${lead.handle}` : undefined;
@@ -187,7 +193,10 @@ function Row({ lead, removable, onClick }: { lead: LeadCard; removable: boolean;
         {lead.draftReady && <span title="Draft ready" className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-surface" />}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium">{lead.name}</div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13px] font-medium">{lead.name}</span>
+          {lead.viewedDemo && <ViewedDemo />}
+        </div>
         <div className="flex items-center gap-2 text-2xs text-muted">
           <span className="inline-flex min-w-0 items-center gap-1">
             <PlatformIcon kind={leadPlatform(lead)} className="h-3 w-3 shrink-0" />

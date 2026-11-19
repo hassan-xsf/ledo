@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { socialLeads, type SocialLead } from "@/db/schema";
 import { builderConfigured, demoUrlForSlug, getBuildStatus, requestBuild, statusPollingConfigured } from "@/lib/builder/client";
@@ -154,6 +154,15 @@ export async function handleSocialBuilderCallback(payload: {
     if (!lead.demoViewedAt) {
       await db.update(socialLeads).set({ demoViewedAt: new Date() }).where(eq(socialLeads.id, lead.id));
       await logSocialEvent(lead.id, "demo_viewed", "The seller opened the demo");
+    }
+    // Opened it after we messaged them: back to the top of the extension queue for one follow-up (viewFollowUp).
+    if (lead.status === "contacted" && !lead.viewFollowUp) {
+      const [due] = await db
+        .update(socialLeads)
+        .set({ viewFollowUp: "due" })
+        .where(and(eq(socialLeads.id, lead.id), eq(socialLeads.status, "contacted"), isNull(socialLeads.viewFollowUp)))
+        .returning({ id: socialLeads.id });
+      if (due) await logSocialEvent(lead.id, "view_follow_up_due", "Opened the demo after our message: follow-up is top of the queue");
     }
     return { ok: true, leadId: lead.id, message: "View recorded" };
   }

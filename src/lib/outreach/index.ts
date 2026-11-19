@@ -1,4 +1,4 @@
-import { and, asc, countDistinct, eq, gte, sql } from "drizzle-orm";
+import { and, asc, countDistinct, eq, gte, isNull, like, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
@@ -9,7 +9,7 @@ import { addressOf, mailboxes, sendEmail } from "./email";
 import { pickEmailSlot, type EmailRoute, type EmailSlot, type RouteState } from "./email-slot";
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
-import { renderFormMessage, unsubscribeUrl, type RenderedMessage } from "./templates";
+import { renderFollowUp, renderFormMessage, unsubscribeUrl, type RenderedMessage } from "./templates";
 import { leadTimeZone, localHour } from "./timezone";
 
 export { sendTestEmail } from "./email";
@@ -18,6 +18,7 @@ export { closeBrowser, submitContactForm, type FormValues, type SubmitResult } f
 export {
   parseUnsubscribeToken,
   renderEmail,
+  renderFollowUp,
   renderFormMessage,
   templateVars,
   unsubscribeToken,
@@ -410,7 +411,7 @@ async function tryForm(lead: Lead, settings: Settings, draft: Draft): Promise<At
 let nextEmailAt = 0;
 
 /** Send one outreach email; never throws. */
-async function deliverEmail(leadId: number, to: string, subject: string, body: string, settings: Settings, via?: EmailRoute) {
+async function deliverEmail(leadId: number, to: string, subject: string, body: string, settings: Settings, via?: EmailRoute, headers?: Record<string, string>) {
   if (!env.OUTREACH_DRY_RUN) {
     const wait = nextEmailAt - Date.now();
     nextEmailAt = Math.max(Date.now(), nextEmailAt) + 20_000 + Math.random() * 20_000;
@@ -424,6 +425,7 @@ async function deliverEmail(leadId: number, to: string, subject: string, body: s
         text: body,
         unsubscribeUrl: unsubscribeUrl(leadId),
         replyTo: settings.sender.email || addressOf(env.MAIL_FROM),
+        headers,
       },
       { via },
     );
@@ -465,12 +467,20 @@ async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | 
     .select({ msg: outreachMessages, lead: leads })
     .from(outreachMessages)
     .innerJoin(leads, eq(leads.id, outreachMessages.leadId))
-    .where(and(eq(outreachMessages.status, "queued"), eq(outreachMessages.channel, "email")))
+    .where(
+      and(
+        eq(outreachMessages.status, "queued"),
+        eq(outreachMessages.channel, "email"),
+        or(isNull(outreachMessages.sendAfter), lte(outreachMessages.sendAfter, sql`now()`)),
+      ),
+    )
     .orderBy(asc(outreachMessages.createdAt))
     .limit(50);
   for (const { msg, lead } of rows) {
-    if (DROP_QUEUED.has(lead.status) || (await isSuppressed([msg.recipient, ...lead.emails, lead.primaryEmail, lead.domain]))) {
-      await db.update(outreachMessages).set({ status: "skipped", error: `Dropped: lead is ${lead.status} or unsubscribed` }).where(eq(outreachMessages.id, msg.id));
+    // An address no longer on the lead bounced (the inbox job drops it).
+    const bounced = ![...lead.emails, lead.primaryEmail].some((e) => e?.toLowerCase() === msg.recipient?.toLowerCase());
+    if (bounced || DROP_QUEUED.has(lead.status) || (await isSuppressed([msg.recipient, ...lead.emails, lead.primaryEmail, lead.domain]))) {
+      await db.update(outreachMessages).set({ status: "skipped", error: `Dropped: lead is ${lead.status}, unsubscribed or the address bounced` }).where(eq(outreachMessages.id, msg.id));
       continue;
     }
     if (!inSendWindow(new Date(), limits, leadTimeZone(lead.address))) continue;
@@ -478,7 +488,9 @@ async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | 
     const slot = await emailSlot(settings);
     if (!slot.via) return null;
 
-    const { messageId, error } = await deliverEmail(lead.id, msg.recipient!, msg.subject ?? "", msg.body, settings, slot.via);
+    const followUp = msg.sendAfter !== null;
+    const thread = followUp ? await threadHeaders(lead.id, msg.recipient!) : undefined;
+    const { messageId, error } = await deliverEmail(lead.id, msg.recipient!, msg.subject ?? "", msg.body, settings, slot.via, thread);
     await db
       .update(outreachMessages)
       .set({ status: error ? "failed" : "sent", providerMessageId: messageId, error, dryRun: env.OUTREACH_DRY_RUN, sentAt: error ? null : new Date() })
@@ -488,11 +500,79 @@ async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | 
       return "failed";
     }
     // A handed-off or failed lead is now contacted; a contacted one just gets the event.
-    if (lead.status === "contacted") await logEvent(lead.id, "outreach", "email_sent", `Queued email sent to ${msg.recipient}`);
+    if (lead.status === "contacted") await logEvent(lead.id, "outreach", followUp ? "follow_up_sent" : "email_sent", `${followUp ? "Demo-view follow-up" : "Queued email"} sent to ${msg.recipient}${thread ? " (same thread)" : ""}`);
     else await transitionLead(lead, "contacted", { stage: "outreach", message: `Contacted by email (queued, sent to ${msg.recipient})`, patch: { contactMethod: "email", contactedAt: new Date() } });
     return "sent";
   }
   return null;
+}
+
+/** In-Reply-To / References to the first real email we sent this address, so the follow-up lands in its thread. */
+async function threadHeaders(leadId: number, to: string): Promise<Record<string, string> | undefined> {
+  const [first] = await db
+    .select({ id: outreachMessages.providerMessageId })
+    .from(outreachMessages)
+    .where(
+      and(
+        eq(outreachMessages.leadId, leadId),
+        eq(outreachMessages.channel, "email"),
+        eq(outreachMessages.status, "sent"),
+        isNull(outreachMessages.sendAfter),
+        sql`lower(${outreachMessages.recipient}) = ${to.toLowerCase()}`,
+        like(outreachMessages.providerMessageId, "<%>"),
+      ),
+    )
+    .orderBy(asc(outreachMessages.sentAt))
+    .limit(1);
+  return first?.id ? { "In-Reply-To": first.id, References: first.id } : undefined;
+}
+
+/** The demo-view follow-up waits this long after the first real view, so it doesn't read as tracking. */
+export const FOLLOW_UP_DELAY_MS = 2 * 60 * 60_000;
+
+/** Who gets the demo-view follow-up: a contacted lead (not replied/closed/unsubscribed) with an email, once. */
+export function wantsViewFollowUp(lead: Pick<Lead, "status" | "followUpQueuedAt" | "primaryEmail" | "emails">): boolean {
+  return lead.status === "contacted" && !lead.followUpQueuedAt && !!recipientEmail(lead);
+}
+
+/**
+ * A real demo view: queue one follow-up email for FOLLOW_UP_DELAY_MS from now. The outreach job sends it like any held
+ * email (sendQueuedEmail): auto-email, daily email cap, sender gaps, the lead's send window and dry run all apply, and
+ * it's dropped if they reply, unsubscribe or the address bounces first. Form-only leads get it too when they have an email.
+ */
+export async function queueViewFollowUp(lead: Lead): Promise<boolean> {
+  if (!wantsViewFollowUp(lead)) return false;
+  const to = recipientEmail(lead)!;
+  if (await isSuppressed([to, ...lead.emails, lead.primaryEmail, lead.domain])) return false;
+  // Claim first: two views at once still queue one email.
+  const [claimed] = await db
+    .update(leads)
+    .set({ followUpQueuedAt: new Date() })
+    .where(and(eq(leads.id, lead.id), isNull(leads.followUpQueuedAt), eq(leads.status, "contacted")))
+    .returning({ id: leads.id });
+  if (!claimed) return false;
+  const [first] = await db
+    .select({ subject: outreachMessages.subject })
+    .from(outreachMessages)
+    .where(and(eq(outreachMessages.leadId, lead.id), eq(outreachMessages.channel, "email"), eq(outreachMessages.status, "sent"), sql`lower(${outreachMessages.recipient}) = ${to.toLowerCase()}`))
+    .orderBy(asc(outreachMessages.sentAt))
+    .limit(1);
+  const { subject, body } = renderFollowUp(lead, await getSettings(), first?.subject);
+  const sendAfter = new Date(Date.now() + FOLLOW_UP_DELAY_MS);
+  await db.insert(outreachMessages).values({
+    leadId: lead.id,
+    channel: "email",
+    status: "queued",
+    recipient: to,
+    subject,
+    body,
+    dryRun: env.OUTREACH_DRY_RUN,
+    generatedBy: "template",
+    sendAfter,
+    error: "Held: follow-up after the demo was viewed",
+  });
+  await logEvent(lead.id, "outreach", "follow_up_queued", `Follow-up to ${to} queued: they opened the demo. Goes out after ${sendAfter.toISOString().slice(11, 16)} UTC, in their send window`);
+  return true;
 }
 
 async function tryEmail(lead: Lead, draft: Draft, settings: Settings, via?: EmailRoute): Promise<Attempt> {

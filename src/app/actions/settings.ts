@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { suppressions } from "@/db/schema";
 import { sendTestEmail } from "@/lib/outreach";
-import { saveSetting, BUILDER_THEMES } from "@/lib/settings";
+import { getSetting, saveSetting, BUILDER_THEMES } from "@/lib/settings";
 import { fail, ok, toFailure, zodMessage, type ActionResult } from "./result";
 
 const str = (max: number) => z.string().trim().max(max);
@@ -41,7 +41,7 @@ export async function saveSenderSettings(_prev: ActionResult | null, fd: FormDat
 }
 
 const templateSchema = z.object({
-  key: z.enum(["emailTemplate", "formTemplate"]),
+  key: z.enum(["emailTemplate", "formTemplate", "followUpTemplate"]),
   subject: str(300).min(1, "Subject is required"),
   body: z.string().max(10_000).refine((v) => v.trim().length > 0, "Body is required"),
 });
@@ -56,9 +56,10 @@ export async function saveTemplate(_prev: ActionResult | null, fd: FormData): Pr
   const { key, subject, body } = parsed.data;
   if (!body.includes("{{demoUrl}}")) return fail("Body must include {{demoUrl}} so the lead can see their demo");
   try {
-    await saveSetting(key, { subject, body });
+    // followUpTemplate keeps its social draft.
+    await saveSetting(key, key === "followUpTemplate" ? { ...(await getSetting(key)), subject, body } : { subject, body });
     revalidatePath("/settings");
-    return ok(key === "emailTemplate" ? "Email template saved" : "Form template saved");
+    return ok(key === "emailTemplate" ? "Email template saved" : key === "formTemplate" ? "Form template saved" : "Follow-up template saved");
   } catch (err) {
     return toFailure(err);
   }

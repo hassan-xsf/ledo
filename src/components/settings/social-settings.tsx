@@ -230,7 +230,7 @@ export function SocialRulesForm({ social }: { social: Settings["social"] }) {
 const TEMPLATE_FIELDS: [keyof Settings["socialTemplates"], string, string][] = [
   ["whatsapp", "WhatsApp", "Pre-filled in wa.me links."],
   ["instagram", "Instagram DM", "Lands in Requests; keep it short."],
-  ["messenger", "Messenger", "Facebook Page inbox."],
+  ["facebookComment", "Facebook comment", "Posted publicly on their latest post: short, no greeting or sign-off."],
   ["emailSubject", "Email subject", "Email fallback."],
   ["email", "Email body", "Only used when the intern picks Email instead."],
   ["followUp", "Follow-up", "Sent after the follow-up delay when there's no reply."],

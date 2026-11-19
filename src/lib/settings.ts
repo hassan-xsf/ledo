@@ -55,6 +55,28 @@ Would you like me to set it up as your new site?
 Thanks,
 {{senderName}}`,
   },
+  /**
+   * The one follow-up after a lead really opens their demo. Email goes in the first email's thread ("Re: <its subject>";
+   * this subject is used when there wasn't one). `social` is the extension draft for Instagram / Facebook leads.
+   */
+  followUpTemplate: {
+    subject: "Your {{businessName}} demo",
+    body: `Hi {{firstName}},
+
+I noticed you had a look at the demo I made for {{businessName}}: {{demoUrl}}
+
+If something about it isn't right (the colors, the photos, the wording), just reply and tell me what to change and I'll fix it.
+
+Otherwise, want me to set it up as your new site?
+
+{{senderName}}
+{{senderCompany}}
+
+Don't want to hear from me again? {{unsubscribeUrl}}`,
+    social: `Hi! Saw you checked out the site I made you: {{demoUrl}}
+
+If anything's off, tell me and I'll change it. Or want me to set it up for you?`,
+  },
   limits: {
     /** Max outreach messages per calendar day (UTC), across both channels. */
     dailyOutreachCap: 40,
@@ -135,7 +157,7 @@ Thanks,
     useAi: true,
     minAiConfidence: 0.6,
     /** Add accounts that qualified leads tag, collab with or show as related. */
-    lookalikes: true,
+    lookalikes: false,
     /** Calling code used for local numbers in bios, e.g. 0300... -> 92300... */
     defaultDialCode: "92",
     enrichBatch: 20,
@@ -168,12 +190,8 @@ Your {{niche}} looks amazing. I noticed people keep asking how to order, so I ma
 It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.
 
 {{senderName}}, {{senderCompany}}`,
-    messenger: `Hey, great work on your recent posts!
-
-Here's a free website I built for you from your posts:
-{{demoUrl}}
-
-{{senderName}}, {{senderCompany}}`,
+    /** Facebook: posted as a public comment on their latest post, so no greeting, sign-off, phone or pricing. */
+    facebookComment: `Great work on your recent posts! I made you a free demo website from them: {{demoUrl}} Want me to send over the details?`,
     emailSubject: "I built {{name}} a store from your posts",
     email: `Hi {{name}},
 

@@ -101,6 +101,8 @@ export const leads = pgTable(
     /** Who is finishing a handoff lead's form in the extension, so two people don't send it twice. */
     claimedBy: text("claimed_by"),
     claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    /** When the one follow-up email after a real demo view was queued; set once, so it never goes twice. */
+    followUpQueuedAt: timestamp("follow_up_queued_at", { withTimezone: true }),
 
     // Job bookkeeping
     attempts: integer("attempts").notNull().default(0),
@@ -160,6 +162,8 @@ export const outreachMessages = pgTable(
     screenshotPath: text("screenshot_path"),
     /** The person who sent it by hand (extension); null for the bot. */
     sentBy: text("sent_by"),
+    /** A queued email waits until this time (the demo-view follow-up). Null = any run. */
+    sendAfter: timestamp("send_after", { withTimezone: true }),
     error: text("error"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -301,6 +305,8 @@ export const socialLeads = pgTable(
     replyCategory: text("reply_category").$type<ReplyCategory>(),
     skipReason: text("skip_reason").$type<SkipReason>(),
     skipNote: text("skip_note"),
+    /** "due": viewed the demo after being messaged, top of the extension queue with a follow-up draft; "sent": done, never again. */
+    viewFollowUp: text("view_follow_up").$type<"due" | "sent">(),
 
     // Job bookkeeping (same semantics as leads)
     attempts: integer("attempts").notNull().default(0),

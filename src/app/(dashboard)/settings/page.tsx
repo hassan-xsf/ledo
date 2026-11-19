@@ -28,6 +28,7 @@ const SECTIONS = [
   ["ai", "AI"],
   ["email-template", "Email template"],
   ["form-template", "Form template"],
+  ["follow-up-template", "Follow-up"],
   ["limits", "Limits"],
   ["suppression", "Suppression list"],
   ["test-email", "Test email"],
@@ -147,6 +148,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             sample={sample}
             hideKeys={["unsubscribeUrl"]}
           />
+        </Section>
+
+        <Section
+          id="follow-up-template"
+          title="Demo-view follow-up"
+          icon={<Mail />}
+          description="One email, about 2 hours after a lead really opens their demo, in the first email's thread (Re: its subject; this subject is used when there wasn't one)."
+        >
+          <TemplateEditor settingKey="followUpTemplate" subject={settings.followUpTemplate.subject} body={settings.followUpTemplate.body} sample={sample} />
         </Section>
 
         <Section id="limits" title="Limits" icon={<Gauge />} description="Pacing for each job. Lower numbers mean slower, safer runs.">

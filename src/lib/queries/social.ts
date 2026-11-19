@@ -26,8 +26,12 @@ function tabWhere(tab: QueueTab, dailyCap = Infinity): SQL {
       sql`(select count(*) from social_leads s2 where s2.platform = ${socialLeads.platform} and s2.contacted_at >= ${startOfDayUtc().toISOString()}::timestamptz) < ${dailyCap}`,
     )!;
   }
-  if (tab === "followups") return and(eq(socialLeads.status, "contacted"), lte(socialLeads.followUpAt, sql`now()`))!;
-  if (tab === "waiting") return and(eq(socialLeads.status, "contacted"), or(isNull(socialLeads.followUpAt), gt(socialLeads.followUpAt, sql`now()`)))!;
+  // Opened the demo after our message (viewFollowUp "due"): a follow-up now, whatever followUpAt says.
+  const viewed = eq(socialLeads.viewFollowUp, "due");
+  if (tab === "followups") return and(eq(socialLeads.status, "contacted"), or(lte(socialLeads.followUpAt, sql`now()`), viewed))!;
+  if (tab === "waiting") {
+    return and(eq(socialLeads.status, "contacted"), or(isNull(socialLeads.followUpAt), gt(socialLeads.followUpAt, sql`now()`)), sql`${socialLeads.viewFollowUp} is distinct from 'due'`)!;
+  }
   return eq(socialLeads.status, "replied");
 }
 
@@ -49,7 +53,7 @@ export async function listQueue(tab: QueueTab, user: string, claimMinutes: numbe
     tab === "send"
       ? [sql`${socialLeads.painScore} desc nulls last`, asc(socialLeads.qualifiedAt)]
       : tab === "followups"
-        ? [asc(socialLeads.followUpAt)]
+        ? [sql`${socialLeads.viewFollowUp} = 'due' desc nulls last`, asc(socialLeads.followUpAt)]
         : tab === "waiting"
           ? [desc(socialLeads.contactedAt)]
           : [desc(socialLeads.repliedAt)];

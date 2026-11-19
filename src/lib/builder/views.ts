@@ -2,6 +2,7 @@ import { and, eq, gt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { leadEvents, leads, socialLeads } from "@/db/schema";
 import { env } from "@/lib/env";
+import { queueViewFollowUp } from "@/lib/outreach";
 import { logEvent } from "@/lib/pipeline/leads";
 import { handleSocialBuilderCallback } from "@/lib/social/build";
 import { notify } from "@/providers/hnotis";
@@ -64,6 +65,8 @@ export async function handleDemoView(v: DemoView): Promise<{ ok: boolean; leadId
     notified = !recent;
   }
   await logEvent(lead.id, "outreach", "demo_viewed", message, { ...v, device: deviceOf(s(v.userAgent)), notified });
+  // A real view (not a scanner, not us) earns the one follow-up email; a failure here must not lose the view.
+  if (!v.likelyBot && s(v.botReason) !== "self") await queueViewFollowUp(lead).catch((err) => console.error(`[views] follow-up for lead ${lead.id} failed:`, err));
   if (notified) {
     const lines = [`${placeOf(v)} on ${deviceOf(s(v.userAgent))}`, lead.phone ? `Phone: ${lead.phone}` : "", `${env.APP_URL}/leads/${lead.id}`];
     void notify(`Demo opened: ${lead.businessName}`, lines.filter(Boolean).join("\n"));

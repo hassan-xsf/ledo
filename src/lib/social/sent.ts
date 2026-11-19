@@ -1,13 +1,21 @@
 import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { socialLeads, socialMessages, type SocialLead } from "@/db/schema";
-import type { Settings } from "@/lib/settings";
+import { renderTemplate, type Settings } from "@/lib/settings";
 import type { SocialChannel } from "@/lib/types";
-import { renderSocial } from "./draft";
+import { renderSocial, socialVars } from "./draft";
 import { transitionSocial } from "./leads";
 import { channelTarget } from "./links";
 
 /** Manual sending, shared by the /social queue and the extension. */
+
+/** A lead that opened the demo after our message and is owed the one follow-up. */
+export const viewFollowUpDue = (lead: Pick<SocialLead, "status" | "viewFollowUp">) => lead.status === "contacted" && lead.viewFollowUp === "due";
+
+/** The follow-up draft for a lead that opened the demo (settings.followUpTemplate.social). */
+export function viewFollowUpDraft(lead: SocialLead, settings: Pick<Settings, "sender" | "followUpTemplate">): string {
+  return renderTemplate(settings.followUpTemplate.social, socialVars(lead, settings)).trim();
+}
 
 /** Null when `user` may work the lead, otherwise who holds it. */
 export function heldBy(lead: SocialLead, user: string, claimMinutes: number): string | null {
@@ -44,9 +52,11 @@ export async function recordSocialSent(lead: SocialLead, user: string, body: str
 
   const kind = lead.status === "ready" ? "initial" : "follow_up";
   const channel = channelOverride ?? ((lead.channel ?? "instagram") as SocialChannel);
-  const draft = kind === "initial" ? (lead.draft ?? "") : renderSocial(lead, channel, "follow_up", settings).body;
+  const viewed = viewFollowUpDue(lead);
+  const draft = kind === "initial" ? (lead.draft ?? "") : viewed ? viewFollowUpDraft(lead, settings) : renderSocial(lead, channel, "follow_up", settings).body;
   const followUps = kind === "follow_up" ? lead.followUps + 1 : 0;
-  const followUpAt = followUps < settings.social.maxFollowUps ? new Date(Date.now() + settings.social.followUpDays * 86_400_000) : null;
+  // After the demo-view follow-up there's no timed one: they've seen it.
+  const followUpAt = !viewed && followUps < settings.social.maxFollowUps ? new Date(Date.now() + settings.social.followUpDays * 86_400_000) : null;
 
   await db.insert(socialMessages).values({
     leadId: lead.id,
@@ -61,9 +71,11 @@ export async function recordSocialSent(lead: SocialLead, user: string, body: str
     actor: user,
   });
   await transitionSocial(lead, "contacted", {
-    message: `${kind === "initial" ? "Message" : "Follow-up"} sent on ${channel} by ${user}${followUpAt ? `; follow-up due ${followUpAt.toISOString().slice(0, 10)}` : ""}`,
+    message: `${kind === "initial" ? "Message" : viewed ? "Demo-view follow-up" : "Follow-up"} sent on ${channel} by ${user}${followUpAt ? `; follow-up due ${followUpAt.toISOString().slice(0, 10)}` : ""}`,
     actor: user,
+    data: viewed ? { viewFollowUp: true } : undefined,
     patch: {
+      ...(viewed ? { viewFollowUp: "sent" as const } : {}),
       ...(kind === "initial" ? { contactedAt: new Date(), contactedBy: user, channel } : {}),
       followUps,
       followUpAt,

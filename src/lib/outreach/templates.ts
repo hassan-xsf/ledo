@@ -150,6 +150,17 @@ export function renderEmail(lead: TemplateLead, settings: Pick<Settings, "sender
   return render(settings.emailTemplate, templateVars(lead, settings));
 }
 
+/** The demo-view follow-up email; with `threadSubject` (the first email's) it replies in that thread. */
+export function renderFollowUp(
+  lead: TemplateLead,
+  settings: Pick<Settings, "sender" | "followUpTemplate">,
+  threadSubject?: string | null,
+): RenderedMessage {
+  const m = render(settings.followUpTemplate, templateVars(lead, settings));
+  const t = threadSubject?.trim();
+  return t ? { ...m, subject: /^re:/i.test(t) ? t : `Re: ${t}` } : m;
+}
+
 /** The contact-form message for a lead. */
 export function renderFormMessage(lead: TemplateLead, settings: Pick<Settings, "sender" | "formTemplate">): RenderedMessage {
   return render(settings.formTemplate, templateVars(lead, settings));

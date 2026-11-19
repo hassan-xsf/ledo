@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Check, ClipboardPen, Copy, ExternalLink, Link2, MessageCircle, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
+  Check, ClipboardPen, Copy, ExternalLink, Link2, MessageCircle, MessageSquare, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
 } from "lucide-react";
 import { ApiError, call } from "../api";
-import { dmChannel, startDm, type DmChannel, type LeadUpdate } from "../dm";
+import { canComment, dmChannel, startComment, startDm, type DmChannel, type LeadUpdate } from "../dm";
 import { fillContactForm } from "../fill";
+import { ViewedDemo } from "./QueueList";
 import { extractSnapshot } from "../snapshot";
 import { addBuild, removeBuild } from "../storage";
 import { IN_PROGRESS, type Channel, type ContactForm, type FormValues, type LeadCard, type Me, type Page, type Snapshot, type SourceKind } from "../types";
@@ -437,8 +438,30 @@ function LeadView({
       const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (t?.id == null) throw new Error("No active tab");
       onDm({ tabId: t.id, kind: lead.kind, id: lead.id });
-      await startDm(t.id, lead, ch, (x) => (setText(x), copyText(x)), text);
-      toast("Message typed. Check it and press Send. Ledo marks it sent.");
+      const skipped = await startDm(t.id, lead, ch, (x) => (setText(x), copyText(x)), text);
+      if (skipped) {
+        onLead(skipped);
+        toast(`${lead.name} has no Message button. ${skipped.stage === "skipped" ? "Skipped." : "Moving on."}`);
+        await onNext(skipped);
+      } else toast("Message typed. Check it and press Send. Ledo marks it sent.");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
+  // Facebook: one press comments on their latest post, marks it sent and loads the next Facebook lead (not posting to it).
+  async function postComment() {
+    setBusy("chat");
+    setError(null);
+    try {
+      const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (t?.id == null) throw new Error("No active tab");
+      onDm({ tabId: t.id, kind: lead.kind, id: lead.id });
+      const sent = await startComment(t.id, lead, (x) => (setText(x), copyText(x)), text);
+      onLead(sent);
+      toast(`Commented on ${lead.name}'s latest post. Marked sent.`);
+      await onNext(sent).catch((e) => toast((e as Error).message, "error"));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -488,6 +511,8 @@ function LeadView({
   const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected" && lead.stage !== "skipped" && !handoff;
   const contacted = ["contacted", "replied", "closed"].includes(lead.stage);
   const chat = dmChannel(lead, channel);
+  const comment = canComment(lead, channel);
+  const oneTap = !!chat || comment;
 
   return (
     <Card className={cx("overflow-hidden", celebrate && "ring-1 ring-accent/40")}>
@@ -496,7 +521,10 @@ function LeadView({
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
             <div className="truncate font-semibold leading-5">{lead.name}</div>
-            <StagePill stage={lead.stage} spinning={building} />
+            <span className="flex shrink-0 items-center gap-1.5">
+              {lead.viewedDemo && <ViewedDemo />}
+              <StagePill stage={lead.stage} spinning={building} />
+            </span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
             <span className="inline-flex items-center gap-1">
@@ -571,13 +599,18 @@ function LeadView({
               </select>
               {lead.draftReady && !text && <span className="whitespace-nowrap text-2xs text-accent">● draft ready</span>}
             </div>
-            <div className={cx("grid gap-2", chat && "grid-cols-2")}>
+            <div className={cx("grid gap-2", oneTap && "grid-cols-2")}>
               {chat && (
                 <Button variant="primary" size="lg" loading={busy === "chat"} onClick={() => openChat(chat)} disabled={!!busy}>
                   {busy !== "chat" && <MessageCircle className="h-4 w-4" />} Open chat
                 </Button>
               )}
-              <Button variant={chat ? undefined : "primary"} size="lg" loading={busy === "draft"} onClick={copyCurrent} disabled={!!busy}>
+              {comment && (
+                <Button variant="primary" size="lg" loading={busy === "chat"} onClick={postComment} disabled={!!busy || !!claimedByOther}>
+                  {busy !== "chat" && <MessageSquare className="h-4 w-4" />} {busy === "chat" ? "Commenting…" : "Post comment"}
+                </Button>
+              )}
+              <Button variant={oneTap ? undefined : "primary"} size="lg" loading={busy === "draft"} onClick={copyCurrent} disabled={!!busy}>
                 {busy !== "draft" && <Copy className="h-4 w-4" />} Copy message
               </Button>
             </div>
@@ -591,7 +624,8 @@ function LeadView({
                 </Button>
               ) : (
                 // Social leads only: a website form has its own "Can't send it".
-                lead.kind === "social" && (
+                lead.kind === "social" && !lead.viewedDemo && ( // the server won't skip a contacted lead
+
                   <Button onClick={skip} loading={busy === "skip"} disabled={!!busy}>
                     {busy !== "skip" && <SkipForward className="h-4 w-4" />} Skip
                   </Button>
@@ -624,7 +658,9 @@ function LeadView({
                   </IconButton>
                 </div>
                 <p className="text-center text-2xs text-subtle">
-                  {chat ? "Open chat marks it sent when you press Send. Sent another way? Mark sent." : "Paste and press Send yourself, then mark it sent."}
+                  {comment
+                    ? "Post comment comments on their latest post and marks it sent. Commented by hand? Mark sent."
+                    : chat ? "Open chat marks it sent when you press Send. Sent another way? Mark sent." : "Paste and press Send yourself, then mark it sent."}
                 </p>
               </div>
             )}
