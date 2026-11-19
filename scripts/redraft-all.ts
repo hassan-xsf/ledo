@@ -23,7 +23,7 @@ async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
 if (only !== "--email") {
   const rows = await db.select().from(socialLeads).where(eq(socialLeads.status, "ready"));
   console.log(`${rows.length} ready social drafts`);
-  await pool(apply ? rows : rows.slice(0, 3), 4, async (l) => {
+  await pool(apply ? rows : rows.slice(0, 3), 8, async (l) => {
     const channel = l.channel ?? chooseChannel(l);
     const ai = useAi && channel !== "email" ? await aiDraft(l, channel, settings) : null;
     const draft = ai ?? renderSocial(l, channel, "initial", settings).body;
@@ -40,7 +40,7 @@ if (only !== "--social") {
     .where(and(eq(outreachMessages.channel, "email"), eq(outreachMessages.status, "queued"), isNull(outreachMessages.sendAfter)));
   const byId = new Map((rows.length ? await db.select().from(leads).where(inArray(leads.id, [...new Set(rows.map((r) => r.leadId))])) : []).map((l) => [l.id, l]));
   console.log(`${rows.length} queued emails`);
-  await pool(apply ? rows : rows.slice(0, 2), 4, async (m) => {
+  await pool(apply ? rows : rows.slice(0, 2), 8, async (m) => {
     const lead = byId.get(m.leadId);
     if (!lead) return;
     const { email } = await draftOutreach(lead, settings);
