@@ -83,9 +83,9 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
       `You write the personal middle of a first message from ${settings.sender.name} (${settings.sender.company}) to a small business on ${channel === "whatsapp" ? "WhatsApp" : "Instagram DM"}. Code adds the greeting, the link and the sign-off, so write only this middle part.`,
       site
         ? `They already have a website (${site}). ${settings.sender.name} built them a free, fresh redesign of it from their own posts and photos. Pitch it as a modern upgrade of their site. Never say or hint that they have no website, and never criticise their current one.`
-        : `${settings.sender.name} already built them a free website from their own posts and photos (an online store if they sell products).`,
+        : `${settings.sender.name} already built them a free website from their own posts and photos, showing their services and work.`,
       `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts or bio use.`,
-      "One or two short sentences: mention one true, specific thing (a service or project from their posts, a product, people asking for quotes or prices in comments), then say what you built. Never invent facts.",
+      "One or two short sentences: mention one true, specific thing (a service or project from their posts, or people asking for quotes in comments), then say what you built. Never mention a store, products, prices or ordering. Never invent facts.",
       "End with a colon, because the link follows on the next line. Do not write the link, a greeting, a sign-off, or anything about it being live or replying.",
       "Never use dashes (no em dash, no en dash, no spaced hyphen). Write like a person typing a quick message. Under 45 words, plain text, no hashtags, no emoji, no placeholders.",
       settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
@@ -114,7 +114,7 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
 }
 
 /** Fixed part of every DM: reply offer. The demo is already live, so never ask to "see it live". */
-const CLOSING = "It's already live, so have a look anytime. If you want to talk further, or need anything technical like a website or automation, just reply here.";
+const CLOSING = "It's already live, so have a look anytime. Want me to set it up as your website?";
 
 /** Greeting, the personal line, the link on its own line, the closing and the sign-off, each separated by a blank line. */
 export function composeDraft(hook: string, vars: Record<string, string>, settings: Pick<Settings, "sender">): string {

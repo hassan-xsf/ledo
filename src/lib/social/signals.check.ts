@@ -103,7 +103,7 @@ assert.equal(
   assert.equal(hookOf("Hey! Saw your project with Sarico — great work. I built a fresh version of your site at https://x-demo.kyne.dev."), "Saw your project with Sarico, great work. I built a fresh version of your site at:");
   assert.equal(hookOf("Hi"), null);
   const msg = composeDraft("Loved the patio project:", { demoUrl: "https://x-demo.kyne.dev" }, { sender: { name: "Hassan", company: "Kyne.dev", email: "", whatsapp: "", website: "", phone: "" } });
-  assert.match(msg, /^Hey!\n\nLoved the patio project:\nhttps:\/\/x-demo\.kyne\.dev\n\nIt's already live.*just reply here\.\n\nHassan, Kyne\.dev$/s);
+  assert.match(msg, /^Hey!\n\nLoved the patio project:\nhttps:\/\/x-demo\.kyne\.dev\n\nIt's already live.*your website\?\n\nHassan, Kyne\.dev$/s);
 }
 
 console.log("social signals: all checks passed");
