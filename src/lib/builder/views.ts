@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { queueViewFollowUp } from "@/lib/outreach";
 import { logEvent } from "@/lib/pipeline/leads";
 import { handleSocialBuilderCallback } from "@/lib/social/build";
+import { logSocialEvent } from "@/lib/social/leads";
 import { notify } from "@/providers/hnotis";
 
 /**
@@ -42,16 +43,34 @@ export function describeView(v: DemoView): string {
   return `Demo opened from ${placeOf(v)} on ${deviceOf(s(v.userAgent))}`;
 }
 
+/** Instagram/Messenger fetch a DM's link the moment it's sent, from a browser-like client; a view this soon is that preview. */
+const DM_PREVIEW_MS = 2 * 60 * 1000;
+
+/**
+ * Why a social demo view isn't the seller, or "" when it may be. The link only reaches them in our DM,
+ * so a view before contactedAt is us (the extension, the dashboard).
+ */
+export function socialViewSkip(v: DemoView, contactedAt: Date | null, now = Date.now()): string {
+  if (s(v.botReason) === "self") return "self";
+  if (v.likelyBot) return s(v.botReason) || "bot";
+  if (!contactedAt) return "before our DM";
+  if (now - contactedAt.getTime() < DM_PREVIEW_MS) return "link preview right after our DM";
+  return "";
+}
+
 export async function handleDemoView(v: DemoView): Promise<{ ok: boolean; leadId?: number; message: string }> {
   const slug = viewSlug(v);
   if (!slug) return { ok: false, message: "slug or host is required" };
   const [lead] = await db.select().from(leads).where(or(eq(leads.demoSlug, slug), eq(leads.builderJobId, slug))).limit(1);
 
   if (!lead) {
-    const [social] = await db.select({ id: socialLeads.id }).from(socialLeads)
+    const [social] = await db.select({ id: socialLeads.id, contactedAt: socialLeads.contactedAt }).from(socialLeads)
       .where(or(eq(socialLeads.demoSlug, slug), eq(socialLeads.builderJobId, slug))).limit(1);
     if (!social) return { ok: false, message: `No lead for demo "${slug}"` };
-    if (v.likelyBot || s(v.botReason) === "self") return { ok: true, leadId: social.id, message: "Bot view ignored" };
+    const skip = socialViewSkip(v, social.contactedAt);
+    // Kept on the timeline with the visitor data, so a wrong call can be checked later.
+    await logSocialEvent(social.id, skip ? "demo_view_ignored" : "demo_view", skip ? `Demo opened, not counted (${skip}): ${placeOf(v)}` : describeView(v), { data: { ...v, device: deviceOf(s(v.userAgent)) } });
+    if (skip) return { ok: true, leadId: social.id, message: `View ignored: ${skip}` };
     return { ...(await handleSocialBuilderCallback({ leadId: social.id, status: "viewed" })), message: "View recorded" };
   }
 

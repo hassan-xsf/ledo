@@ -474,7 +474,8 @@ async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | 
         or(isNull(outreachMessages.sendAfter), lte(outreachMessages.sendAfter, sql`now()`)),
       ),
     )
-    .orderBy(asc(outreachMessages.createdAt))
+    // Demo-view follow-ups first: they're the newest rows, and oldest-first left them behind a long backlog.
+    .orderBy(sql`${outreachMessages.sendAfter} is null`, asc(outreachMessages.createdAt))
     .limit(50);
   for (const { msg, lead } of rows) {
     // An address no longer on the lead bounced (the inbox job drops it).

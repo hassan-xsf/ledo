@@ -1,6 +1,6 @@
 import "@/lib/load-env";
 import assert from "node:assert/strict";
-import { describeView, deviceOf, viewSlug } from "./views";
+import { describeView, deviceOf, socialViewSkip, viewSlug } from "./views";
 
 /** Self-check for demo-view parsing:  npx tsx src/lib/builder/views.check.ts */
 
@@ -25,3 +25,11 @@ assert.equal(describeView({ likelyBot: true, botReason: "self", country: "PK" })
 assert.equal(describeView({ country: "US" }), "Demo opened from US on unknown device");
 
 console.log("views checks passed");
+
+// Social views: only a real visitor at least 2 minutes after our DM counts.
+const sent = new Date("2026-11-19T17:00:00Z"), at = (s: number) => sent.getTime() + s * 1000;
+assert.equal(socialViewSkip({}, null, at(600)), "before our DM");
+assert.equal(socialViewSkip({}, sent, at(12)), "link preview right after our DM");
+assert.equal(socialViewSkip({ likelyBot: true, botReason: "datacenter: AS32934" }, sent, at(600)), "datacenter: AS32934");
+assert.equal(socialViewSkip({ botReason: "self" }, sent, at(600)), "self");
+assert.equal(socialViewSkip({}, sent, at(600)), "");
