@@ -16,7 +16,8 @@
     "db:studio": "drizzle-kit studio",
     "db:seed": "tsx scripts/seed.ts",
     "check": "node scripts/check.mjs",
-    "deploy": "bash scripts/deploy.sh"
+    "deploy": "bash scripts/deploy.sh",
+    "archive": "tsx scripts/archive.ts"
   },
   "dependencies": {
     "cheerio": "^1.2.0",
