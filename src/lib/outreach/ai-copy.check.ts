@@ -14,8 +14,22 @@ const render = (t: { subject: string; body: string }) => [renderTemplate(t.subje
 const [es, withUnsubscribe] = render(DEFAULT_SETTINGS.emailTemplate);
 const eb = withUnsubscribe.replace(/\n\nDon't want.*$/s, "");
 assert.equal(checkDraft("email", es, eb, vars), null);
-const [fs, fb] = render(DEFAULT_SETTINGS.formTemplate);
-assert.equal(checkDraft("form", fs, fb, vars), null);
+const [fs, formDefault] = render(DEFAULT_SETTINGS.formTemplate);
+assert.equal(checkDraft("form", fs, formDefault, vars), null);
+assert.equal(tidyDraft("form", formDefault, vars), formDefault);
+// Fixture for the edge cases below (the old default form copy), so they don't move with the template wording.
+const fb = renderTemplate(`Hi there,
+
+{{senderName}} here from {{senderCompany}}. I was looking at your website and put together a redesigned version of the {{businessName}} site, built from your services, business details and reviews.
+
+Here it is: {{demoUrl}}
+
+You can reach me at {{senderEmail}}, or if text or WhatsApp is easier, leave your number and I'll message you there.
+
+Would you like me to set it up as your new site?
+
+Thanks,
+{{senderName}}`, vars);
 for (const t of [DEFAULT_SETTINGS.emailTemplate, DEFAULT_SETTINGS.formTemplate]) assert.ok(!t.body.includes("{{senderWhatsapp}}"));
 
 assert.equal(checkDraft("form", fs, fb.replace(vars.demoUrl, ""), vars), "demo URL missing");
@@ -39,7 +53,8 @@ assert.equal(tidyDraft("form", fb, vars), fb);
 const twice = tidyDraft("form", "Hi Mike,\n\nI built https://oak-tree-care.kyne.dev for you. Text or WhatsApp is fine too.\n\nWant it?\n\nHassan\n\nReach me at hello@kyne.dev", vars);
 assert.equal(twice.match(/Hassan/g)?.length, 1);
 assert.ok(twice.endsWith("hello@kyne.dev\n\nHassan"));
-assert.ok(tidyDraft("form", fb.replace("Hi there,\n\n", "Hi E.C.O. Landscaping team, "), vars).startsWith("Hi E.C.O. Landscaping team,\n\nHassan here"));
+assert.ok(tidyDraft("form", formDefault.replace(/\?\n\nHassan$/, "? Hassan"), vars).endsWith("new site?\n\nHassan"));
+assert.ok(tidyDraft("form", fb.replace(/^Hi [^\n]*\n\n/, "Hi E.C.O. Landscaping team, "), vars).startsWith("Hi E.C.O. Landscaping team,\n\nHassan here"));
 // The model's most common slip (474 drafts in one week): the greeting without its comma. Repaired, not thrown away.
 for (const g of ["Hi Oak Tree Care team", "Hi Mike", "Hi there!"]) {
   const d = tidyDraft("form", fb.replace("Hi there,", g), vars);

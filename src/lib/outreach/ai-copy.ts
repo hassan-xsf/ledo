@@ -21,7 +21,8 @@ const LIMITS = {
 };
 
 const messageSchema = z.object({ subject: z.string(), body: z.string() });
-const copySchema = z.object({ email: messageSchema, form: messageSchema });
+// email is left out while email is off (Settings → Limits): one draft, fewer tokens, fewer rejections.
+const copySchema = z.object({ email: messageSchema.optional(), form: messageSchema });
 
 type Vars = Record<string, string>;
 
@@ -45,13 +46,13 @@ export async function draftOutreach(lead: Lead, settings: Settings): Promise<Out
     user: vars.brief,
     schema: copySchema,
     mock: () => mockCopy(lead, vars),
-    maxTokens: 900,
+    maxTokens: settings.limits.useEmail ? 900 : 500,
     temperature: 0.6,
   });
   if (!drafts) return templates;
 
   return {
-    email: accept("email", drafts.email, vars, templates.email, (body) => `${body}\n\nDon't want to hear from me again? ${vars.unsubscribeUrl}`),
+    email: drafts.email ? accept("email", drafts.email, vars, templates.email, (body) => `${body}\n\nDon't want to hear from me again? ${vars.unsubscribeUrl}`) : templates.email,
     form: accept("form", drafts.form, vars, templates.form),
   };
 }
@@ -110,6 +111,8 @@ export function tidyDraft(channel: keyof typeof LIMITS, raw: string, vars: Vars)
   body = body.replace(/([.!])[ \t]+([^.!?\n]+\?)/g, "$1\n\n$2").replace(/\n{3,}/g, "\n\n");
   if (!hasTextOffer(body)) body = beforeAsk(body, TEXT_OFFER);
   if (channel === "form" && vars.senderEmail && !body.includes(vars.senderEmail)) body = beforeAsk(body, `You can reach me at ${vars.senderEmail}.`);
+  // "…your new site? Hassan" on one line: the name goes on its own line.
+  if (vars.senderName) body = body.replace(new RegExp(`([?.!])[ \\t]+(${vars.senderName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})$`), "$1\n\n$2");
   if (vars.senderName && !body.split("\n\n").pop()!.includes(vars.senderName)) {
     // "Hassan\n\nReach me at x@y" is already signed: move the name to the end instead of signing twice.
     const paras = body.split("\n\n");
@@ -165,6 +168,7 @@ function systemPrompt(settings: Settings): string {
     "Rules:",
     "- Always write in English, whatever language their website uses.",
     `- Write as the sender, first person. Open with a greeting by first name if one is given, otherwise "Hi <business> team" (never a town), followed by a comma. Within the first two sentences say who you are: ${sender.name} from ${sender.company}.`,
+    "- Trades (HVAC, heating, plumbing, electrical, roofing): owners care about calls and booked jobs, not design. Say the new site puts their services and their phone number up front so a customer on a phone can reach them fast; if the brief lists emergency, 24/7 or same day service, say it is right at the top. Never use words like SEO, conversion, UX, modern or sleek.",
     "- Start the pitch with something specific to them, not with your name: a named service, their town or their reviews. Then say what the new site shows, with one concrete thing (their service list, their reviews up front, a quote button). Avoid stock phrases like \"redesigned version\", \"put together\", \"came across\" and \"I was looking at\".",
     "- Subject: sounds like a person wrote it for them, with their business name plus a service or town, like \"Oak Tree Care, stump removal page\". Never \"Redesigned website for <business>\".",
     "- Mention one or two specific, true things from the brief (a service they offer, their town, their reviews). Only name services that appear in the brief, using its wording. Never invent facts and never criticise their current site, except: if the brief gives a \"Site issue\", mention it once, gently and factually, as the reason you made the redesign. With no \"Site issue\" line, say nothing negative about their site; the homepage excerpt is cut short by us, not by their site.",
@@ -174,7 +178,7 @@ function systemPrompt(settings: Settings): string {
     "- End with one short yes or no question, like whether they would like you to set it up as their new site, then sign off with just the name.",
     "- Include the business name in the subject. The demo URL is the only link.",
     "- Never use the words free, no strings attached or guarantee. No ALL CAPS words, no exclamation marks in a row. Do not offer other services.",
-    `- email: subject under 70 characters, body under ${LIMITS.email.words} words. Replying to the email is the main way to answer. Do not add an unsubscribe line; it is appended automatically.`,
+    settings.limits.useEmail && `- email: subject under 70 characters, body under ${LIMITS.email.words} words. Replying to the email is the main way to answer. Do not add an unsubscribe line; it is appended automatically.`,
     `- form: this goes into their website contact form, which has no reply thread, so say they can reach you at ${sender.email}, written exactly like that. Subject under 60 characters, body under ${LIMITS.form.words} words.`,
     "- Write numbers as digits, and only use numbers (rating, review count, years) exactly as the brief gives them. Write a business name given in ALL CAPS in normal capitalisation.",
     "- Plain text only. No markdown, no emoji, no placeholders like [Name]. Sound like one person who actually looked at their site.",
@@ -182,7 +186,9 @@ function systemPrompt(settings: Settings): string {
     "- The demo is already live. Never ask if they would like to see it live; say it is up and they can look anytime.",
     "- Layout: the greeting alone on the first line (addressed to them, never to the sender), then blank lines between the pitch, the link, the contact line and the question, and the sender's name alone on the last line.",
     ai.extraInstructions ? `Also: ${ai.extraInstructions}` : "",
-    'Return {"email": {"subject": string, "body": string}, "form": {"subject": string, "body": string}}.',
+    settings.limits.useEmail
+      ? 'Return {"email": {"subject": string, "body": string}, "form": {"subject": string, "body": string}}.'
+      : 'Write only the form message. Return {"form": {"subject": string, "body": string}}.',
   ]
     .filter(Boolean)
     .join("\n");

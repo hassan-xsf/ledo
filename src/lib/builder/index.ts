@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, type Lead } from "@/db/schema";
 import { claimLeads, isSuppressed, logEvent, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
@@ -28,6 +28,9 @@ const BUILD_TIMEOUT = /Builder API timed out/i;
 
 const empty = (message: string): JobResult => ({ processed: 0, succeeded: 0, failed: 0, message });
 
+/** Captcha forms go to a person (Forms tab). While this many already wait there, a captcha lead's demo isn't built yet. */
+export const HANDOFF_BACKLOG = 50;
+
 /** Phase 2: send qualified leads to the website builder. */
 export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
   if (!builderConfigured()) return empty("Builder not configured (set BUILDER_API_URL or BUILDER_MOCK=true)");
@@ -35,12 +38,18 @@ export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
   const limits = await getSetting("limits");
   const batch = await claimLeads("qualified", opts.limit ?? limits.buildBatch, opts.leadId);
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
+  // Just in time: no builder quota on demos nobody will get to send for weeks.
+  const [{ n: handoffs }] = batch.some((l) => l.contactForm?.hasCaptcha) ? await db.select({ n: count() }).from(leads).where(eq(leads.status, "handoff")) : [{ n: 0 }];
 
   for (const [i, lead] of batch.entries()) {
     result.processed++;
     try {
       if (await isSuppressed([...lead.emails, lead.primaryEmail, lead.domain])) {
         await transitionLead(lead, "suppressed", { stage: "build", message: "On the suppression list; skipped build" });
+        continue;
+      }
+      if (!opts.leadId && lead.contactForm?.hasCaptcha && handoffs >= HANDOFF_BACKLOG) {
+        await releaseLead(lead.id, 12 * 60);
         continue;
       }
       if (!limits.useEmail && !lead.contactForm) {

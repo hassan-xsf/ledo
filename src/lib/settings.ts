@@ -41,18 +41,17 @@ Don't want to hear from me again? {{unsubscribeUrl}}`,
   },
   /** Shorter copy for contact forms (no unsubscribe link, fits message boxes). */
   formTemplate: {
-    subject: "Redesigned website for {{businessName}}",
-    body: `Hi there,
+    subject: "{{businessName}}, new website to look at",
+    body: `Hi {{businessName}} team,
 
-{{senderName}} here from {{senderCompany}}. I was looking at your website and put together a redesigned version of the {{businessName}} site, built from your services, business details and reviews.
+I'm {{senderName}} from {{senderCompany}}. I built a new website for {{businessName}} from your services and reviews, laid out so a customer on their phone sees what you do and how to reach you right away.
 
-Here it is: {{demoUrl}}
+It's live here: {{demoUrl}}
 
-You can reach me at {{senderEmail}}, or if text or WhatsApp is easier, leave your number and I'll message you there.
+You can reach me at {{senderEmail}}. If text or WhatsApp is easier, leave your number and I'll message you there.
 
-Would you like me to set it up as your new site?
+Want me to set it up as your new site?
 
-Thanks,
 {{senderName}}`,
   },
   /**
@@ -106,8 +105,13 @@ If anything's off, tell me and I'll change it. Or want me to set it up for you?`
    */
   niches: {
     list: [
+      // Home services first: list[0] is the fallback theme for an unknown niche.
+      ...["hvac", "heating and air conditioning", "furnace repair", "ac repair", "plumbing", "water heater repair", "drain cleaning", "electrician", "roofing"].map(
+        (name): Niche => ({ name, theme: "home", website: true, social: false }),
+      ),
+      // Paused 2026-11 (off-season, no replies); switch website back on to resume.
       ...["landscaping", "lawn care", "tree service", "hardscaping", "irrigation", "garden maintenance", "yard cleanup", "artificial turf"].map(
-        (name): Niche => ({ name, theme: "landscaping", website: true, social: true }),
+        (name): Niche => ({ name, theme: "landscaping", website: false, social: true }),
       ),
     ],
   },
