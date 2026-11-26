@@ -5,7 +5,7 @@
  *   npm run archive -- --apply      copy to the archive, check the copy, then delete from live
  *   npm run archive -- restore      copy every archived lead back into live (skips ones live already has)
  *
- * Kept in live: website leads that really viewed their demo, social leads that viewed theirs, replied/won leads,
+ * Kept in live: website leads in the Viewed tab (real views, websiteViewers) or already followed up, social leads that viewed theirs, replied/won leads,
  * leads in a website niche that's on (Settings → Niches). Campaigns, settings and suppressions are never touched.
  * Archive DB: ARCHIVE_DATABASE_URL, else DATABASE_URL with the database name ledo_archive. It has the same tables
  * with no foreign keys or unique indexes (storage only), so re-archiving a lead just replaces its rows.
@@ -13,6 +13,7 @@
 import "@/lib/load-env";
 import postgres from "postgres";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
+import { VIEWER_DONE, websiteViewers } from "@/lib/outreach/viewers";
 
 const liveUrl = process.env.DATABASE_URL!;
 const archiveUrl = process.env.ARCHIVE_DATABASE_URL || liveUrl.replace(/\/[^/?]+(\?|$)/, "/ledo_archive$1");
@@ -36,12 +37,13 @@ const insert = (db: Sql, table: string, data: unknown[], tail = "") =>
 
 async function keepIds() {
   const niches = DEFAULT_SETTINGS.niches.list.filter((n) => n.website).map((n) => n.name);
+  // Real viewers by the Viewed tab's own rule (viewSkip drops scanners, VPNs, link scans), plus ones already followed up.
+  const viewers = (await websiteViewers()).map((v) => v.lead.id);
   const web = await live`
     select id from leads where status in ('replied', 'won') or lower(niche) = any(${niches})
-    union select distinct lead_id from lead_events
-      where type = 'demo_viewed' and coalesce((data->>'likelyBot')::boolean, false) = false and coalesce(data->>'skip', '') = ''`;
+    union select distinct lead_id from lead_events where type = ${VIEWER_DONE}`;
   const social = await live`select id from social_leads where status in ('replied', 'won') or view_follow_up is not null`;
-  return { leads: new Set(web.map((r) => r.id as number)), social_leads: new Set(social.map((r) => r.id as number)) };
+  return { leads: new Set([...viewers, ...web.map((r) => r.id as number)]), social_leads: new Set(social.map((r) => r.id as number)) };
 }
 
 async function archive(apply: boolean) {
