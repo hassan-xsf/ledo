@@ -4,8 +4,8 @@ import type { LeadCard } from "@/lib/ext";
 import { queueOrder } from "@/lib/ext";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { viewFollowUpDue } from "@/lib/social/sent";
-import { wantsViewFollowUp } from "./index";
-import { renderFollowUp } from "./templates";
+import { chooseChannels, wantsViewFollowUp } from "./index";
+import { guessFirstName, renderFollowUp } from "./templates";
 
 /** Self-check for the demo-view follow-up:  npx tsx src/lib/outreach/follow-up.check.ts */
 
@@ -33,5 +33,18 @@ assert.ok(!viewFollowUpDue({ status: "replied", viewFollowUp: "due" }));
 type C = Pick<LeadCard, "viewedDemo" | "draftReady"> & { id: number };
 const cards: C[] = [{ id: 1, draftReady: false }, { id: 2, draftReady: true }, { id: 3, draftReady: true, viewedDemo: true }];
 assert.deepEqual([...cards].sort(queueOrder).map((c) => c.id), [3, 2, 1]);
+
+// Only real first names; words and usernames get "team".
+for (const e of ["pumpkin1662@yahoo.com", "welcome@x.com", "field@x.com", "wpa.sprinklers@gmail.com", "alntree1@nc.rr.com", "zotto.nc@gmail.com", "info@x.com"]) assert.equal(guessFirstName(e, "Oak"), null, e);
+for (const [e, n] of [["ashley@x.com", "Ashley"], ["greg@x.com", "Greg"], ["john.smith@x.com", "John"]]) assert.equal(guessFirstName(e, "Oak"), n);
+assert.equal(guessFirstName("allen@allentree.com", "Allen Tree Service"), null); // the business name, not a person
+
+// Email off: forms only, an email-only lead gets nothing.
+const form = { pageUrl: "https://oak.com/contact", selector: "form", fields: [{ name: "msg" }], hasCaptcha: false } as never;
+const off = { limits: { ...DEFAULT_SETTINGS.limits, useEmail: false } };
+const on = { limits: { ...DEFAULT_SETTINGS.limits, useEmail: true } };
+assert.deepEqual(chooseChannels({ contactForm: form, primaryEmail: "a@b.co", emails: [] }, off), ["form"]);
+assert.deepEqual(chooseChannels({ contactForm: null, primaryEmail: "a@b.co", emails: [] }, off), []);
+assert.deepEqual(chooseChannels({ contactForm: form, primaryEmail: "a@b.co", emails: [] }, on), ["form", "email"]);
 
 console.log("follow-up checks passed");

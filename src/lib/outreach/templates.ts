@@ -66,7 +66,10 @@ const ROLE_MAILBOXES = new Set(
 );
 
 /** Consonant pairs that can start an English first name ("Chris", "Brad"...). */
-const NAME_ONSETS = /^([aeiouy]|[bcdfghjklmnpqrstvwxz][aeiouy]|bl|br|ch|cl|cr|dr|dw|fl|fr|gl|gr|kr|ph|pr|rh|sh|sk|sl|sm|sn|sp|st|sv|th|tr|tw|wh|wr)/;
+// shortcut: common US first names only; a real name not listed just gets "Hi <business> team", which is safe.
+const FIRST_NAMES = new Set(
+  `james john robert michael mike william bill will david dave richard rick joseph joe thomas tom tommy charles chuck christopher chris daniel dan danny matthew matt anthony tony mark donald don steven steve paul andrew andy joshua josh kenneth ken kevin brian george timothy tim ronald ron edward ed eddie jason jeff jeffrey ryan jacob jake gary nicholas nick eric jonathan jon stephen larry justin scott brandon benjamin ben samuel sam gregory greg alexander alex frank patrick pat raymond ray jack dennis jerry tyler aaron jose adam nathan nate henry douglas doug zachary zach peter kyle ethan walter noah jeremy christian keith roger terry gerald harold sean austin carl arthur lawrence jordan jesse dylan bryan billy bruce gabriel logan albert willie alan juan wayne elijah randy roy vincent ralph eugene russell bobby mason philip phil louis luis carlos miguel jorge pedro manuel ricardo antonio francisco javier alejandro rafael mario hector oscar sergio victor ruben eduardo fernando raul angel marco cody travis chad shane derek dustin brett troy todd marcus curtis craig darren dale glenn allen lee clay colby wade brad bradley tanner hunter chase cole blake luke caleb owen evan isaac ian liam lucas jared seth spencer trevor grant garrett mitchell max jimmy jim johnny randall rodney leo levi hank mary patricia jennifer jen linda elizabeth liz beth barbara susan sue jessica jess sarah karen nancy lisa betty margaret sandra ashley kimberly kim emily donna michelle carol amanda melissa deborah debbie stephanie rebecca becky sharon laura cynthia kathleen kathy amy angela shirley anna brenda pamela pam emma nicole helen samantha katherine kate katie christine debra rachel carolyn janet catherine maria heather diane ruth julie olivia joyce virginia victoria kelly lauren christina joan evelyn judith megan meg andrea cheryl hannah jacqueline martha gloria teresa ann sara madison frances kathryn janice jean abigail alice judy sophia grace denise amber doris marilyn danielle beverly isabella theresa diana natalie brittany charlotte marie kayla alexis lori tina tracy tammy crystal erin dana jill holly april monica wendy carmen rosa ana lucia sofia elena gabriela adriana veronica claudia leticia yolanda alicia brooke courtney lindsey kristen kristin tiffany vanessa erica gina jenna jenny molly paige morgan taylor shelby whitney robin dawn connie sherry stacy stacey tara misty leah ella mia ava chloe zoe lily avery riley jamie casey`.split(" "),
+);
 
 /**
  * Best-guess first name from an email address: "john.smith@" -> "John",
@@ -77,12 +80,9 @@ export function guessFirstName(email: string | null | undefined, businessName = 
   if (!email) return null;
   const local = email.split("@")[0]?.toLowerCase().replace(/\+.*$/, "") ?? "";
   const parts = local.split(/[._-]+/).map((p) => p.replace(/\d+/g, "")).filter(Boolean);
-  const hasSeparator = parts.length > 1;
   const candidate = parts[0];
-  if (!candidate || !/^[a-z]+$/.test(candidate)) return null;
-  if (candidate.length < 2 || candidate.length > (hasSeparator ? 12 : 9)) return null;
-  if (!hasSeparator && (candidate.length < 3 || !NAME_ONSETS.test(candidate))) return null;
-  if (!/[aeiouy]/.test(candidate) || ROLE_MAILBOXES.has(candidate) || ROLE_MAILBOXES.has(local)) return null;
+  // "pumpkin@", "welcome@", "wpa.sprinklers@" read as words, not names: only greet a name we know is one.
+  if (!candidate || !FIRST_NAMES.has(candidate) || ROLE_MAILBOXES.has(local)) return null;
   const businessWords = businessName.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3 && w !== "the" && w !== "and");
   if (businessWords.some((w) => w === candidate || candidate.startsWith(w) || w.startsWith(candidate))) return null;
   return candidate[0].toUpperCase() + candidate.slice(1);

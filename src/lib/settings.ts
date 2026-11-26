@@ -91,6 +91,8 @@ If anything's off, tell me and I'll change it. Or want me to set it up for you?`
     /** Let the scheduled outreach job submit contact forms / send emails on its own. Off = only a person's Send does. */
     autoForm: false,
     autoEmail: false,
+    /** Email channel on/off. Off: forms only; leads with just an email are never built or contacted, and nothing is emailed. */
+    useEmail: false,
     /** Only send outreach between these local hours (worker's timezone). */
     sendWindowStartHour: 9,
     sendWindowEndHour: 17,

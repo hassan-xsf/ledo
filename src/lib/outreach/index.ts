@@ -148,7 +148,7 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   const { limits } = settings;
   const manual = opts.leadId !== undefined;
 
-  if (!manual && !limits.autoForm && !limits.autoEmail) return empty("Auto-send is off (Settings → Limits)");
+  if (!manual && !limits.autoForm && !(limits.useEmail && limits.autoEmail)) return empty("Auto-send is off (Settings → Limits)");
   // The send window is checked per lead, in the lead's own timezone (see contactLead).
   const sent = manual ? 0 : await sentToday();
   if (!manual && sent >= limits.dailyOutreachCap) return empty(`Daily cap of ${limits.dailyOutreachCap} reached`);
@@ -226,6 +226,11 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
   }
 
   const channels = chooseChannels(lead, settings);
+  if (channels.length === 0 && !lead.contactForm && recipientEmail(lead)) {
+    // Built back when email was on; parked, not failed, so turning email on again can pick it up (status back to demo_ready).
+    await transitionLead(lead, "paused", { stage: "outreach", message: "Email only and email is off (Settings → Limits); not contacted" });
+    return "skipped";
+  }
   if (channels.length === 0) {
     // A form the bot can't send (captcha) still works for a person in the extension.
     if (lead.contactForm) return handOff(lead, lead.contactForm.hasCaptcha ? "Contact form has a captcha" : "Contact form has no fields the bot can fill");
@@ -335,7 +340,7 @@ export function chooseChannels(
 ): ContactMethod[] {
   const form = lead.contactForm;
   const formUsable = !!form && !form.hasCaptcha && form.fields.length > 0;
-  const emailUsable = !!recipientEmail(lead);
+  const emailUsable = settings.limits.useEmail && !!recipientEmail(lead);
   if (formUsable && emailUsable) return settings.limits.preferForm ? ["form", "email"] : ["email", "form"];
   if (formUsable) return ["form"];
   if (emailUsable) return ["email"];
@@ -461,7 +466,7 @@ const DROP_QUEUED = new Set<LeadStatus>(["replied", "won", "lost", "suppressed",
  */
 async function sendQueuedEmail(settings: Settings): Promise<"sent" | "failed" | null> {
   const { limits } = settings;
-  if (!limits.autoEmail || (await sentToday("email")) >= limits.dailyEmailCap) return null;
+  if (!limits.useEmail || !limits.autoEmail || (await sentToday("email")) >= limits.dailyEmailCap) return null;
   // ponytail: scans the 50 oldest; fine while the queue is small, page through it if it ever isn't.
   const rows = await db
     .select({ msg: outreachMessages, lead: leads })
@@ -543,6 +548,8 @@ export function wantsViewFollowUp(lead: Pick<Lead, "status" | "followUpQueuedAt"
  */
 export async function queueViewFollowUp(lead: Lead): Promise<boolean> {
   if (!wantsViewFollowUp(lead)) return false;
+  const settings = await getSettings();
+  if (!settings.limits.useEmail) return false;
   const to = recipientEmail(lead)!;
   if (await isSuppressed([to, ...lead.emails, lead.primaryEmail, lead.domain])) return false;
   // Claim first: two views at once still queue one email.
@@ -558,7 +565,7 @@ export async function queueViewFollowUp(lead: Lead): Promise<boolean> {
     .where(and(eq(outreachMessages.leadId, lead.id), eq(outreachMessages.channel, "email"), eq(outreachMessages.status, "sent"), sql`lower(${outreachMessages.recipient}) = ${to.toLowerCase()}`))
     .orderBy(asc(outreachMessages.sentAt))
     .limit(1);
-  const { subject, body } = renderFollowUp(lead, await getSettings(), first?.subject);
+  const { subject, body } = renderFollowUp(lead, settings, first?.subject);
   const sendAfter = new Date(Date.now() + FOLLOW_UP_DELAY_MS);
   await db.insert(outreachMessages).values({
     leadId: lead.id,

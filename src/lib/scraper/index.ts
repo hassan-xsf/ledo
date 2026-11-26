@@ -30,7 +30,7 @@ function summarise(result: ScrapeResult): string {
 }
 
 /** Scrape one claimed lead and move it to qualified / disqualified / suppressed. */
-async function scrapeLead(lead: Lead, useAi: boolean) {
+async function scrapeLead(lead: Lead, useAi: boolean, useEmail: boolean) {
   if (await isSuppressed([lead.domain])) {
     await transitionLead(lead, "suppressed", { stage: "scrape", message: "Domain is on the suppression list" });
     return;
@@ -80,10 +80,10 @@ async function scrapeLead(lead: Lead, useAi: boolean) {
   }
 
   // A captcha form still counts: outreach hands it to a person in the extension.
-  if (!result.primaryEmail && !result.contactForm) {
+  if (!result.contactForm && !(useEmail && result.primaryEmail)) {
     await transitionLead(lead, "disqualified", {
       stage: "scrape",
-      message: "No email or contact form found",
+      message: result.primaryEmail ? "Email only, no contact form (email is off: Settings → Limits)" : "No email or contact form found",
       patch: scraped,
       data,
     });
@@ -115,7 +115,7 @@ export async function runScrapeJob(opts: JobOptions = {}): Promise<JobResult> {
   const outcomes: string[] = [];
   await eachLimit(batch, CONCURRENCY, async (lead) => {
     try {
-      await scrapeLead(lead, useAi);
+      await scrapeLead(lead, useAi, limits.useEmail);
       succeeded++;
     } catch (err) {
       failed++;

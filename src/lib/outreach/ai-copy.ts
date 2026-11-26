@@ -110,7 +110,12 @@ export function tidyDraft(channel: keyof typeof LIMITS, raw: string, vars: Vars)
   body = body.replace(/([.!])[ \t]+([^.!?\n]+\?)/g, "$1\n\n$2").replace(/\n{3,}/g, "\n\n");
   if (!hasTextOffer(body)) body = beforeAsk(body, TEXT_OFFER);
   if (channel === "form" && vars.senderEmail && !body.includes(vars.senderEmail)) body = beforeAsk(body, `You can reach me at ${vars.senderEmail}.`);
-  if (vars.senderName && !body.split("\n\n").pop()!.includes(vars.senderName)) body = `${body}\n\n${vars.senderName}`;
+  if (vars.senderName && !body.split("\n\n").pop()!.includes(vars.senderName)) {
+    // "Hassan\n\nReach me at x@y" is already signed: move the name to the end instead of signing twice.
+    const paras = body.split("\n\n");
+    const i = paras.findIndex((x, n) => n > 0 && x.trim() === vars.senderName);
+    body = i > 0 ? [...paras.slice(0, i), ...paras.slice(i + 1), vars.senderName].join("\n\n") : `${body}\n\n${vars.senderName}`;
+  }
   return body;
 }
 

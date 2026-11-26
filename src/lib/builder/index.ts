@@ -43,6 +43,10 @@ export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
         await transitionLead(lead, "suppressed", { stage: "build", message: "On the suppression list; skipped build" });
         continue;
       }
+      if (!limits.useEmail && !lead.contactForm) {
+        await transitionLead(lead, "disqualified", { stage: "build", message: "Email only, no contact form (email is off: Settings → Limits); no demo" });
+        continue;
+      }
       // A person running one lead by hand overrides the filter.
       const score = lead.siteAudit?.score;
       if (!opts.leadId && limits.minSiteScore > 0 && score != null && score < limits.minSiteScore) {

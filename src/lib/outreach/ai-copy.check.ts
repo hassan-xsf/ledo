@@ -35,6 +35,10 @@ assert.equal(fixed, `Hi there,\n\nHassan from Kyne.dev here. I built a demo for 
 assert.equal(checkDraft("form", fs, fixed, vars), null);
 assert.equal(tidyDraft("form", fixed, vars), fixed);
 assert.equal(tidyDraft("form", fb, vars), fb);
+// Signed before the contact line: one sign-off, at the end.
+const twice = tidyDraft("form", "Hi Mike,\n\nI built https://oak-tree-care.kyne.dev for you. Text or WhatsApp is fine too.\n\nWant it?\n\nHassan\n\nReach me at hello@kyne.dev", vars);
+assert.equal(twice.match(/Hassan/g)?.length, 1);
+assert.ok(twice.endsWith("hello@kyne.dev\n\nHassan"));
 assert.ok(tidyDraft("form", fb.replace("Hi there,\n\n", "Hi E.C.O. Landscaping team, "), vars).startsWith("Hi E.C.O. Landscaping team,\n\nHassan here"));
 // The model's most common slip (474 drafts in one week): the greeting without its comma. Repaired, not thrown away.
 for (const g of ["Hi Oak Tree Care team", "Hi Mike", "Hi there!"]) {

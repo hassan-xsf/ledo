@@ -73,6 +73,10 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
         Auto-submit contact forms (the worker sends on its own; off = only a person's Send does)
       </label>
       <label className="flex items-center gap-2 text-[13px]">
+        <Checkbox name="useEmail" defaultChecked={limits.useEmail} />
+        Use email at all (off = forms only: email-only leads are skipped before a demo is built, and nothing is emailed)
+      </label>
+      <label className="flex items-center gap-2 text-[13px]">
         <Checkbox name="autoEmail" defaultChecked={limits.autoEmail} />
         Auto-send emails (the worker sends on its own; off = only a person's Send does)
       </label>
