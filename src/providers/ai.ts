@@ -26,6 +26,7 @@ export type AiTask =
   | "write_outreach"
   | "qualify_social"
   | "write_social"
+  | "write_viewer_follow_up"
   | "suggest_campaigns";
 
 export interface ChatMessage {

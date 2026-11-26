@@ -9,7 +9,7 @@ import { draftOutreach, formValuesFor, sentToday, type FormValues } from "@/lib/
 import { isSuppressed, logEvent, normalizeDomain, transitionLead } from "@/lib/pipeline/leads";
 import { scrapeSite } from "@/lib/scraper";
 import { accounts } from "@/lib/session";
-import { getSettings, nicheNames, type Settings } from "@/lib/settings";
+import { DEFAULT_SETTINGS, getSettings, nicheNames, type Settings } from "@/lib/settings";
 import { runSocialBuildJob } from "@/lib/social/build";
 import { aiDraft, renderSocial, runSocialDraftJob } from "@/lib/social/draft";
 import { profilePatch } from "@/lib/social/enrich";
@@ -17,6 +17,7 @@ import { logSocialEvent, normalizeHandle, profileUrl, transitionSocial } from "@
 import { aiVerdict } from "@/lib/social/qualify";
 import { claimSocial, heldBy, recordSocialSent, viewFollowUpDraft, viewFollowUpDue } from "@/lib/social/sent";
 import { chooseChannel } from "@/lib/social/signals";
+import { socialViewer, socialViewerContext, VIEWER_DONE, viewerMessage, websiteViewerContext, websiteViewers, type ViewerInfo } from "@/lib/outreach/viewers";
 import { SOCIAL_CHANNELS, type Branding, type ContactForm, type SocialAiVerdict, type SocialChannel, type SocialPost } from "@/lib/types";
 import { aiAvailable } from "@/providers/ai";
 import { facebookPages } from "@/providers/facebook";
@@ -114,6 +115,8 @@ export interface LeadCard {
   createdAt: string;
   /** Opened the demo after our message: top of the queue, the draft is the follow-up. */
   viewedDemo?: boolean;
+  /** Viewed-demo leads: what we know and how to reach them (the Viewed tab's guide). */
+  viewer?: ViewerInfo;
   /** Handoff leads only: the form a person finishes in the extension. */
   contactForm?: ContactForm;
 }
@@ -121,8 +124,13 @@ export interface LeadCard {
 /** A job (or Recreate) holds the row right now. */
 const busy = (lockedAt: Date | null) => !!lockedAt && Date.now() - lockedAt.getTime() < 15 * 60_000;
 const iso = (d: Date | null) => d?.toISOString() ?? null;
+/** Who holds the row, or null once the claim expired (the queue already treats expired claims as free). */
+const liveClaim = (by: string | null, at: Date | null, minutes: number) => (by && at && Date.now() - at.getTime() < minutes * 60_000 ? by : null);
+// shortcut: lookup/loadCard use the default claim window, not the saved setting; pass it through if admins change it.
+const CLAIM_MIN = DEFAULT_SETTINGS.social.claimMinutes;
 
-export function websiteCard(l: Lead): LeadCard {
+export function websiteCard(l: Lead, claimMinutes = CLAIM_MIN, viewer?: ViewerInfo): LeadCard {
+  if (viewer && l.status === "contacted") return viewerCard(websiteCard(l, claimMinutes), viewer);
   const failedTry = !!l.lastError && l.attempts > 0;
   const [stage, label]: [Stage, string] = (() => {
     switch (l.status) {
@@ -163,7 +171,7 @@ export function websiteCard(l: Lead): LeadCard {
     followers: null,
     niche: l.niche,
     error: stage === "failed" ? label : null,
-    claimedBy: l.claimedBy,
+    claimedBy: liveClaim(l.claimedBy, l.claimedAt, claimMinutes),
     contactedAt: iso(l.contactedAt),
     contactedBy: null,
     createdAt: l.createdAt.toISOString(),
@@ -171,7 +179,19 @@ export function websiteCard(l: Lead): LeadCard {
   };
 }
 
-export function socialCard(l: SocialLead): LeadCard {
+/** Website viewers reach the owner on a new app: WhatsApp, else their Instagram or Facebook page. */
+const viewerChannel = (v: ViewerInfo): SocialChannel => (v.whatsapp ? "whatsapp" : v.instagram ? "instagram" : v.facebook ? "messenger" : "email");
+
+function viewerCard(card: LeadCard, viewer: ViewerInfo): LeadCard {
+  return { ...card, stage: "ready", stageLabel: "Opened the demo: send the follow-up", draftReady: true, viewedDemo: true, viewer, channel: viewerChannel(viewer) };
+}
+
+/** The viewer info of one website lead, or undefined when it isn't a warm viewer. */
+async function viewerOf(l: Lead): Promise<ViewerInfo | undefined> {
+  return l.status === "contacted" ? (await websiteViewers([l.id]))[0]?.info : undefined;
+}
+
+export function socialCard(l: SocialLead, claimMinutes = CLAIM_MIN): LeadCard {
   const where = l.platform === "instagram" ? "Instagram profile" : "Facebook page";
   const failedTry = !!l.lastError && l.attempts > 0;
   const [stage, label]: [Stage, string] = (() => {
@@ -219,18 +239,18 @@ export function socialCard(l: SocialLead): LeadCard {
     followers: l.followers,
     niche: l.ai?.niche ?? l.category,
     error: stage === "failed" ? label : null,
-    claimedBy: l.claimedBy,
+    claimedBy: liveClaim(l.claimedBy, l.claimedAt, claimMinutes),
     contactedAt: iso(l.contactedAt),
     contactedBy: l.contactedBy,
     createdAt: l.createdAt.toISOString(),
-    ...(viewFollowUpDue(l) ? { viewedDemo: true } : {}),
+    ...(viewFollowUpDue(l) ? { viewedDemo: true, viewer: socialViewer(l) } : {}),
   };
 }
 
 export async function loadCard(kind: "website" | "social", id: number): Promise<LeadCard | null> {
   if (kind === "website") {
     const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
-    return l ? websiteCard(l) : null;
+    return l ? websiteCard(l, CLAIM_MIN, await viewerOf(l)) : null;
   }
   const [l] = await db.select().from(socialLeads).where(eq(socialLeads.id, id)).limit(1);
   return l ? socialCard(l) : null;
@@ -245,7 +265,7 @@ export async function lookup(url: string): Promise<{ page: Page; lead: LeadCard 
   if (page.kind === "website") {
     const d = page.domain!;
     const [w] = await db.select().from(leads).where(eq(leads.domain, d)).limit(1);
-    if (w) return { page: { ...page, name: w.businessName }, lead: websiteCard(w) };
+    if (w) return { page: { ...page, name: w.businessName }, lead: websiteCard(w, CLAIM_MIN, await viewerOf(w)) };
     const [s] = await db.select().from(socialLeads).where(sql`${socialLeads.externalUrls}::text ilike ${`%${likeSafe(d)}%`}`).limit(1);
     return { page, lead: s ? socialCard(s) : null };
   }
@@ -258,7 +278,7 @@ export async function lookup(url: string): Promise<{ page: Page; lead: LeadCard 
       .from(leads)
       .where(sql`(${leads.branding}->'socials')::text ilike ${`%${host}${likeSafe(page.handle!)}%`}`)
       .limit(1);
-    return { page, lead: w ? websiteCard(w) : null };
+    return { page, lead: w ? websiteCard(w, CLAIM_MIN, await viewerOf(w)) : null };
   }
   return { page, lead: null };
 }
@@ -618,6 +638,14 @@ async function draftRaw(
     const [l] = await db.select().from(leads).where(eq(leads.id, id)).limit(1);
     if (!l) return { ok: false, status: 404, error: "Lead not found" };
     if (!l.demoUrl) return { ok: false, status: 409, error: "No demo yet" };
+    const viewer = await viewerOf(l);
+    if (viewer) {
+      const holder = heldByOther(l, user, settings.social.claimMinutes);
+      if (holder) return { ok: false, status: 409, error: `${holder} is already messaging this business` };
+      await db.update(leads).set({ claimedBy: user, claimedAt: new Date() }).where(eq(leads.id, id));
+      const channel = opts.channel ?? viewerChannel(viewer);
+      if (channel !== "email") return { ok: true, channel, text: (await viewerMessage(websiteViewerContext(l, viewer), channel, settings)).text };
+    }
     const copy = await draftOutreach(l, settings);
     const channel = opts.channel ?? (l.primaryEmail ? "email" : "instagram");
     const m = channel === "email" ? copy.email : copy.form;
@@ -640,6 +668,7 @@ async function draftRaw(
   const subject = renderSocial(l, channel, kindOfMsg, settings).subject;
   if (kindOfMsg === "initial" && l.draft && !opts.regenerate && channel === l.channel) return { ok: true, text: l.draft, channel, subject };
 
+  if (viewFollowUpDue(l) && channel !== "email") return { ok: true, channel, subject, text: (await viewerMessage(socialViewerContext(l, socialViewer(l)), channel, settings)).text };
   const useAi = kindOfMsg === "initial" && channel !== "email" && settings.ai.personalizeMessages && aiAvailable();
   const ai = useAi ? await aiDraft(l, channel, settings) : null;
   const text = ai ?? (viewFollowUpDue(l) ? viewFollowUpDraft(l, settings) : renderSocial(l, channel, kindOfMsg, settings).body);
@@ -681,6 +710,8 @@ export async function markSent(
       patch: { contactedAt: l.contactedAt ?? new Date(), contactMethod: method ?? l.contactMethod, claimedBy: null, claimedAt: null },
       data: { by: user, channel: input.channel, text: input.text },
     });
+    // A warm viewer followed up by a person leaves the Viewed tab.
+    if (l.status === "contacted" && (await viewerOf(l))) await logEvent(id, "outreach", VIEWER_DONE, `Demo-view follow-up sent by ${user} on ${input.channel ?? "chat"}`, { by: user, channel: input.channel, text: input.text });
     return { ok: true, lead: (await loadCard("website", id))! };
   }
   if (input.channel === "form") return { ok: false, status: 400, error: "Social leads have no contact form" };
@@ -735,7 +766,7 @@ export async function queue(
     const deferred = sql`${leads.claimedBy} is null and ${leads.claimedAt} is not null`;
     const order = [deferred, sql`case when ${deferred} then ${leads.claimedAt} end`, leads.demoReadyAt];
     const [rows, website] = await Promise.all([db.select().from(leads).where(and(where, webQ)).orderBy(...order).limit(50), webCount(where)]);
-    return { items: rows.map(websiteCard), counts: { website } };
+    return { items: rows.map((l) => websiteCard(l, claimMinutes)), counts: { website } };
   }
 
   if (tab === "mine") {
@@ -748,7 +779,7 @@ export async function queue(
       webCount(mineW),
     ]);
     return {
-      items: [...s.map(socialCard), ...w.map(websiteCard)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50),
+      items: [...s.map((l) => socialCard(l, claimMinutes)), ...w.map((l) => websiteCard(l, claimMinutes))].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50),
       counts: { ...sc, website },
     };
   }
@@ -759,11 +790,18 @@ export async function queue(
   // "viewed": contacted leads that just opened their demo (viewFollowUp), on their own tab.
   const viewed = and(eq(socialLeads.status, "contacted"), eq(socialLeads.viewFollowUp, "due"));
   const where = and(tab === "viewed" ? viewed : inArray(socialLeads.status, ["ready", "demo_ready"]), free);
-  const [s, counts] = await Promise.all([
+  const [s, counts, web] = await Promise.all([
     db.select().from(socialLeads).where(and(where, socialQ)).orderBy(sql`coalesce(${viewed}, false) desc`, desc(socialLeads.demoReadyAt)).limit(50),
     socialCounts(where),
+    tab === "viewed" ? websiteViewers() : Promise.resolve([]),
   ]);
-  return { items: s.map(socialCard).sort(queueOrder), counts };
+  const needle = q.trim().toLowerCase();
+  const warm = web.filter(({ lead: l }) => !heldByOther(l, user, claimMinutes) && (!needle || `${l.businessName} ${l.domain}`.toLowerCase().includes(needle)));
+  const webCards = platform && platform !== "website" ? [] : warm.map(({ lead, info }) => websiteCard(lead, claimMinutes, info));
+  const socialCards = platform === "website" ? [] : s.map((l) => socialCard(l, claimMinutes));
+  // Newest view first across both kinds; the Queue tab keeps its own order.
+  const items = tab === "viewed" ? [...webCards, ...socialCards].sort((a, b) => (b.viewer?.lastAt ?? "").localeCompare(a.viewer?.lastAt ?? "")).slice(0, 50) : socialCards.sort(queueOrder);
+  return { items, counts: tab === "viewed" ? { ...counts, website: warm.length } : counts };
 }
 
 /** Viewed-demo follow-ups first, then leads with a draft ready (sort is stable, so the DB order stays within each). */

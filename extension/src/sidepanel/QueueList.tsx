@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Inbox, RefreshCw, Search, Trash2, Users } from "lucide-react";
+import { ChevronRight, Inbox, Play, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { call } from "../api";
 import { IN_PROGRESS, type LeadCard } from "../types";
 import { Avatar, Button, ErrorBox, IconButton, PlatformIcon, Skeleton, StagePill, cx, fmtFollowers, inputCls, leadPlatform, useToast } from "./ui";
 
 // The platform filter is owned by the parent so "Open Next" can follow it.
 export function QueueList({
-  tab, platform, setPlatform, onOpen,
-}: { tab: "ready" | "mine" | "forms" | "viewed"; platform: Platform | ""; setPlatform: (p: Platform | "") => void; onOpen: (l: LeadCard) => void }) {
+  tab, platform, setPlatform, onOpen, onAutopilot,
+}: {
+  tab: "ready" | "mine" | "forms" | "viewed";
+  platform: Platform | "";
+  setPlatform: (p: Platform | "") => void;
+  onOpen: (l: LeadCard) => void;
+  /** Queue and Viewed: walk the list lead by lead, starting with this one. */
+  onAutopilot?: (first: LeadCard) => void;
+}) {
   const [q, setQ] = useState("");
   const platforms = PLATFORMS[tab];
   const [items, setItems] = useState<LeadCard[] | null>(null);
@@ -94,6 +101,11 @@ export function QueueList({
         </div>
       )}
       {tab === "forms" && counts.website !== undefined && <p className="text-xs text-muted">{counts.website} left</p>}
+      {onAutopilot && !!items?.length && (
+        <Button variant="primary" className="w-full" onClick={() => onAutopilot(items[0])}>
+          <Play className="h-4 w-4" /> Autopilot: work through {items.length === 50 ? "the list" : `all ${items.length}`}
+        </Button>
+      )}
 
       {error && <ErrorBox>{error}</ErrorBox>}
 
@@ -121,7 +133,7 @@ export function QueueList({
                   : tab === "forms"
                     ? "No contact forms waiting for a person."
                     : tab === "viewed"
-                      ? "Nobody new has opened their demo yet."
+                      ? "Nobody new has opened their demo yet. Real views only: scanners and link previews don't count."
                     : "You haven't recreated anything yet.")}
           </p>
         </div>
@@ -175,13 +187,13 @@ const FB = { id: "facebook", label: "Facebook" } as const;
 // Queue is social only, Forms website only: no filter there.
 const PLATFORMS: Record<"ready" | "mine" | "forms" | "viewed", { id: Platform; label: string }[]> = {
   ready: [IG, FB],
-  viewed: [IG, FB],
+  viewed: [IG, FB, { id: "website", label: "Website" }],
   mine: [IG, FB, { id: "website", label: "Website" }],
   forms: [],
 };
 
 export const ViewedDemo = () => (
-  <span title="Opened their demo: send the follow-up" className="shrink-0 rounded bg-tone-amber/10 px-1.5 text-2xs font-medium text-tone-amber ring-1 ring-tone-amber/25">
+  <span title="Really opened their demo: send the follow-up" className="shrink-0 rounded bg-tone-amber/10 px-1.5 text-2xs font-medium text-tone-amber ring-1 ring-tone-amber/25">
     Viewed demo
   </span>
 );
@@ -210,6 +222,7 @@ function Row({ lead, removable, onClick }: { lead: LeadCard; removable: boolean;
               <Users className="h-3 w-3" /> {followers}
             </span>
           )}
+          {lead.viewer && lead.viewer.views > 1 && <span className="shrink-0 text-tone-amber">{lead.viewer.views} views</span>}
         </div>
       </div>
       <span className={cx("shrink-0", removable && "group-hover/row:invisible")}>

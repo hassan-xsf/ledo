@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { BarChart3, ClipboardPen, Ellipsis, Eye, Inbox, LogOut, Power, ShieldOff, Sparkles, UserRound, Wifi } from "lucide-react";
+import { BarChart3, ClipboardPen, Ellipsis, Eye, Inbox, LogOut, Power, ShieldOff, Sparkles, Square, UserRound, Wifi } from "lucide-react";
 import { ApiError, call, login } from "../api";
 import { getStore, setStore } from "../storage";
-import { canComment, dmChannel, startDm } from "../dm";
+import { canComment, dmChannel, startDm, type LeadUpdate } from "../dm";
 import type { LeadCard, Me, Store } from "../types";
 import { Button, ErrorBox, Field, IconButton, Skeleton, Switch, copyText, cx, inputCls, leadPlatform, useToast } from "./ui";
 import { ThisPage, type Pinned } from "./ThisPage";
@@ -189,6 +189,9 @@ function DisabledState() {
 /* ---------- signed-in main ---------- */
 
 type Tab = "page" | "queue" | "viewed" | "forms" | "mine" | "stats";
+type Autopilot = { tab: "ready" | "viewed"; sent: number };
+/** Sends per autopilot run before it makes you pause: bursts of DMs to strangers are what trips Instagram's limits. */
+const AUTOPILOT_BREAK = 25;
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "page", label: "This page", icon: <Sparkles className="h-[18px] w-[18px]" /> },
   { id: "queue", label: "Queue", icon: <Inbox className="h-[18px] w-[18px]" /> },
@@ -204,6 +207,10 @@ function Main() {
   const [tab, setTab] = useState<Tab>("page");
   const [platforms, setPlatforms] = useState<Record<"ready" | "mine" | "forms" | "viewed", Platform | "">>({ ready: "", mine: "", forms: "", viewed: "" });
   const toast = useToast();
+  // Autopilot: after each send, the next lead of that tab opens by itself. A person still presses every Send.
+  const [auto, setAuto] = useState<Autopilot | null>(null);
+  const autoRef = useRef<Autopilot | null>(null);
+  autoRef.current = auto;
 
   const loadMe = useCallback(async () => {
     setError(null);
@@ -257,16 +264,48 @@ function Main() {
 
   // After Mark sent: jump straight to the first lead still waiting in the Queue.
   // A website lead was a form: the next one comes from Forms. Social leads follow the Queue platform filter.
+  // Autopilot stays on its own tab and filter.
   async function openNext(from: LeadCard) {
-    const forms = from.kind === "website";
-    const qt = forms ? "forms" : from.viewedDemo ? "viewed" : "ready"; // a viewed-demo follow-up moves on to the next one
-    const p = forms ? "" : from.platform === "facebook" ? "facebook" : platforms[qt]; // Facebook comments run lead to lead
+    const a = autoRef.current;
+    const forms = !a && from.kind === "website" && !from.viewer;
+    const qt = a ? a.tab : forms ? "forms" : from.viewedDemo || from.viewer ? "viewed" : "ready"; // a viewed-demo follow-up moves on to the next one
+    const p = a ? platforms[a.tab] : forms ? "" : from.platform === "facebook" && qt === "ready" ? "facebook" : platforms[qt]; // Facebook comments run lead to lead
     const { items } = await call<{ items: LeadCard[] }>(`/api/ext/queue?tab=${qt}&platform=${p}`);
     // Also filtered here, for a server that predates the platform param.
     const next = items.find((l) => !(l.kind === from.kind && l.id === from.id) && (!p || leadPlatform(l) === p));
-    if (!next) return toast(forms ? "No contact forms left." : p ? `No ${p} leads left in the Queue.` : "Queue is empty. Nothing left to send.");
+    if (!next) {
+      if (a) setAuto(null);
+      return toast(forms ? "No contact forms left." : p ? `No ${p} leads left in the Queue.` : a ? `Autopilot done: ${a.sent} sent, nothing left.` : "Queue is empty. Nothing left to send.");
+    }
     await openLead(next);
   }
+
+  function startAutopilot(tab: Autopilot["tab"], first: LeadCard) {
+    setAuto({ tab, sent: 0 });
+    autoRef.current = { tab, sent: 0 };
+    toast("Autopilot on. Check each message and press Send; the next lead opens by itself.");
+    void openLead(first);
+  }
+
+  // A send was recorded (one-press DM detected it, or Mark sent): count it, pause like a person would, open the next lead.
+  async function autoSent(lead: LeadCard) {
+    const a = autoRef.current;
+    if (!a) return;
+    const sent = a.sent + 1;
+    setAuto({ ...a, sent });
+    autoRef.current = { ...a, sent };
+    if (sent >= AUTOPILOT_BREAK) {
+      setAuto(null);
+      return toast(`${sent} sent. Autopilot paused: Instagram flags fast runs of DMs to strangers. Take a break, then start again.`);
+    }
+    await new Promise((r) => setTimeout(r, 4000 + Math.random() * 5000));
+    if (autoRef.current) await openNext(lead).catch((e) => toast((e as Error).message, "error"));
+  }
+  useEffect(() => {
+    const on = (m: LeadUpdate) => m?.type === "ledo-lead" && autoRef.current && void autoSent(m.lead);
+    chrome.runtime.onMessage.addListener(on);
+    return () => chrome.runtime.onMessage.removeListener(on);
+  });
 
   if (error)
     return (
@@ -294,6 +333,17 @@ function Main() {
           </button>
         ))}
       </nav>
+      {auto && (
+        <div className="sticky top-[88px] z-20 flex items-center gap-2 border-b border-accent/30 bg-accent/10 px-3 py-2 text-[13px] text-accent">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+          <span className="min-w-0 flex-1 truncate">
+            Autopilot · {auto.tab === "viewed" ? "Viewed" : "Queue"} · {auto.sent} sent
+          </span>
+          <Button className="h-7 px-2.5 text-xs" onClick={() => (setAuto(null), toast(`Autopilot stopped after ${auto.sent} sent.`))}>
+            <Square className="h-3.5 w-3.5" /> Stop
+          </Button>
+        </div>
+      )}
       <main className="flex-1 p-3">
         {!me ? (
           <div className="space-y-3">
@@ -304,14 +354,23 @@ function Main() {
           <>
             {/* Kept mounted so a half-edited draft survives a tab switch. */}
             <div className={tab === "page" ? "" : "hidden"}>
-              <ThisPage me={me} dm={dm} onDm={setDm} onNext={openNext} />
+              <ThisPage me={me} dm={dm} onDm={setDm} onNext={openNext} onManualSent={auto ? autoSent : undefined} />
             </div>
             {/* Forms: open the contact page itself; This page then shows the Fill / Mark sent card. */}
             {tab === "stats" && <Stats />}
             {tab !== "page" && tab !== "stats" &&
               (() => {
                 const t = tab === "queue" ? "ready" : tab;
-                return <QueueList key={tab} tab={t} platform={platforms[t]} setPlatform={(p) => setPlatforms((s) => ({ ...s, [t]: p }))} onOpen={openLead} />;
+                return (
+                  <QueueList
+                    key={tab}
+                    tab={t}
+                    platform={platforms[t]}
+                    setPlatform={(p) => setPlatforms((s) => ({ ...s, [t]: p }))}
+                    onOpen={openLead}
+                    onAutopilot={(t === "ready" || t === "viewed") && !auto ? (first) => startAutopilot(t, first) : undefined}
+                  />
+                );
               })()}
           </>
         )}

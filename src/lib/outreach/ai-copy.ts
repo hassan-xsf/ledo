@@ -67,7 +67,7 @@ function accept(
   const body = tidyDraft(channel, stripDashes(draft.body), vars);
   const problem = checkDraft(channel, subject, body, vars);
   if (problem) {
-    console.warn(`[ai] ${channel} draft rejected: ${problem}`);
+    console.warn(`[ai] ${channel} draft rejected: ${problem} | ${JSON.stringify(body.slice(0, 160))}`);
     return { ...fallback, fallbackReason: problem };
   }
   return { subject, body: finish(body), generatedBy: "ai" };
@@ -99,6 +99,14 @@ export function tidyDraft(channel: keyof typeof LIMITS, raw: string, vars: Vars)
   // Some models separate lines with single newlines; treat each line as a paragraph.
   if (!body.includes("\n\n")) body = body.replace(/\n/g, "\n\n");
   body = body.replace(new RegExp(`(${GREETING.source})[ \\t]+(?=\\S)`, "i"), "$1\n\n");
+  // Models often drop the greeting's comma ("Hi Oak team\n\n..." or "Hi there!"), which used to throw the whole draft away.
+  body = body.replace(/^((?:hi|hey|hello|dear)\b[^,\n]{0,60}?)[ \t]*[!.]?(?=\n\n)/i, "$1,");
+  // "TREE SERVICE" copied from their site reads as shouting (and fails the caps check): title-case it.
+  body = body.replace(/\b[A-Z]{2,}(?:[ \t]+[A-Z]{2,})*\b/g, (run) =>
+    /[A-Z]{5,}/.test(run.replace(/\b(?:HTTPS|HTML5?|HVAC)\b/g, ""))
+      ? run.replace(/\b[A-Z]{4,}\b/g, (w) => (/^(?:HTTPS|HTML|HVAC)$/.test(w) ? w : w[0] + w.slice(1).toLowerCase()))
+      : run,
+  );
   body = body.replace(/([.!])[ \t]+([^.!?\n]+\?)/g, "$1\n\n$2").replace(/\n{3,}/g, "\n\n");
   if (!hasTextOffer(body)) body = beforeAsk(body, TEXT_OFFER);
   if (channel === "form" && vars.senderEmail && !body.includes(vars.senderEmail)) body = beforeAsk(body, `You can reach me at ${vars.senderEmail}.`);
@@ -151,7 +159,9 @@ function systemPrompt(settings: Settings): string {
     `Tone: ${ai.tone}.`,
     "Rules:",
     "- Always write in English, whatever language their website uses.",
-    `- Write as the sender, first person. Open with a greeting by first name if one is given, otherwise "Hi there" or "Hi <business> team" (never a town). In the first sentence say who you are: ${sender.name} from ${sender.company}.`,
+    `- Write as the sender, first person. Open with a greeting by first name if one is given, otherwise "Hi <business> team" (never a town), followed by a comma. Within the first two sentences say who you are: ${sender.name} from ${sender.company}.`,
+    "- Start the pitch with something specific to them, not with your name: a named service, their town or their reviews. Then say what the new site shows, with one concrete thing (their service list, their reviews up front, a quote button). Avoid stock phrases like \"redesigned version\", \"put together\", \"came across\" and \"I was looking at\".",
+    "- Subject: sounds like a person wrote it for them, with their business name plus a service or town, like \"Oak Tree Care, stump removal page\". Never \"Redesigned website for <business>\".",
     "- Mention one or two specific, true things from the brief (a service they offer, their town, their reviews). Only name services that appear in the brief, using its wording. Never invent facts and never criticise their current site, except: if the brief gives a \"Site issue\", mention it once, gently and factually, as the reason you made the redesign. With no \"Site issue\" line, say nothing negative about their site; the homepage excerpt is cut short by us, not by their site.",
     "- Include the demo URL exactly as given, on its own line.",
     "- Never claim the demo uses their branding, logo or colours. Say it was built from their business details, services or reviews.",

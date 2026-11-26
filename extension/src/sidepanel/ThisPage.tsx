@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Check, ClipboardPen, Copy, ExternalLink, Link2, MessageCircle, MessageSquare, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
+  Check, ClipboardPen, Copy, ExternalLink, Flame, Link2, MessageCircle, MessageSquare, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
 } from "lucide-react";
 import { ApiError, call } from "../api";
 import { canComment, dmChannel, startComment, startDm, type DmChannel, type LeadUpdate } from "../dm";
@@ -46,30 +46,38 @@ type Lookup = { state: "loading" } | { state: "error"; message: string } | { sta
 
 /** A lead opened with one-press DM: This page keeps showing it while that tab is inside the chat. */
 export type Pinned = { tabId: number; kind: LeadCard["kind"]; id: number };
-const CHAT_HOST = /^https:\/\/(www\.)?(instagram|facebook|messenger)\.com\//;
+// WhatsApp Web and m.me too: a viewed-demo follow-up opens there, and the panel keeps showing the lead.
+const CHAT_HOST = /^https:\/\/((www|web|api)\.)?(instagram|facebook|messenger|whatsapp)\.com\/|^https:\/\/(wa|m)\.me\//;
 
-export function ThisPage({ me, dm, onDm, onNext }: { me: Me; dm: Pinned | null; onDm: (p: Pinned) => void; onNext: (from: LeadCard) => Promise<void> }) {
+export function ThisPage({
+  me, dm, onDm, onNext, onManualSent,
+}: { me: Me; dm: Pinned | null; onDm: (p: Pinned) => void; onNext: (from: LeadCard) => Promise<void>; onManualSent?: (l: LeadCard) => void }) {
   const tab = useActiveTab();
   const [lookup, setLookup] = useState<Lookup>({ state: "loading" });
   const [lead, setLead] = useState<LeadCard | null>(null);
   const [nonce, setNonce] = useState(0);
   const toast = useToast();
   const lastRecreate = useRef<RecreateArgs | null>(null);
+  const shown = useRef("");
 
   useEffect(() => {
     if (!tab) return;
     let stale = false;
-    setLead(null);
+    // Same tab, same site (a form's thank-you route, an SPA path change): look up quietly so the open lead and its form keep their state.
+    const site = `${tab.id}|${/^https?:\/\/([^/]+)/.exec(tab.url)?.[1] ?? tab.url}`;
+    const quiet = site === shown.current && lookup.state === "done" && !CHAT_HOST.test(tab.url);
+    shown.current = site;
+    if (!quiet) setLead(null);
     if (!/^https?:\/\//.test(tab.url)) {
       setLookup({ state: "done", page: { kind: "unsupported" } });
       return;
     }
-    setLookup({ state: "loading" });
+    if (!quiet) setLookup({ state: "loading" });
     call<{ page: Page; lead: LeadCard | null }>(`/api/ext/lookup?url=${encodeURIComponent(tab.url)}`)
       .then(async (r) => {
         if (!r.lead && dm?.tabId === tab.id && CHAT_HOST.test(tab.url)) {
           const { lead: pinned } = await call<{ lead: LeadCard }>(`/api/ext/leads/${dm.kind}/${dm.id}`);
-          r = { page: { kind: pinned.platform ?? "instagram", handle: pinned.handle, name: pinned.name }, lead: pinned };
+          r = { page: { kind: pinned.kind === "website" ? "website" : (pinned.platform ?? "instagram"), handle: pinned.handle, domain: pinned.domain, name: pinned.name }, lead: pinned };
         }
         if (stale) return;
         setLookup({ state: "done", page: r.page });
@@ -158,6 +166,7 @@ export function ThisPage({ me, dm, onDm, onNext }: { me: Me; dm: Pinned | null; 
           onLead={setLead}
           onDm={onDm}
           onNext={onNext}
+          onManualSent={onManualSent}
           onRetry={() => recreate(lastRecreate.current ?? { tabId: tab.id, url: tab.url, kind: page.kind as SourceKind, niche: "", slug: "" })}
         />
       ) : (
@@ -356,8 +365,17 @@ function DemoPreview({ url, celebrate }: { url: string; celebrate: boolean }) {
 }
 
 function LeadView({
-  lead, me, onLead, onDm, onNext, onRetry,
-}: { lead: LeadCard; me: Me; onLead: (l: LeadCard) => void; onDm: (p: Pinned) => void; onNext: (from: LeadCard) => Promise<void>; onRetry: () => Promise<void> }) {
+  lead, me, onLead, onDm, onNext, onManualSent, onRetry,
+}: {
+  lead: LeadCard;
+  me: Me;
+  onLead: (l: LeadCard) => void;
+  onDm: (p: Pinned) => void;
+  onNext: (from: LeadCard) => Promise<void>;
+  /** Autopilot: a send recorded here moves on to the next lead. */
+  onManualSent?: (l: LeadCard) => void;
+  onRetry: () => Promise<void>;
+}) {
   const toast = useToast();
   const building = IN_PROGRESS.includes(lead.stage);
   const [celebrate, setCelebrate] = useState(false);
@@ -424,7 +442,8 @@ function LeadView({
       }
       const r = await call<{ lead: LeadCard }>(`/api/ext/leads/${lead.kind}/${lead.id}/sent`, { body: { text: sent, channel } });
       onLead(r.lead);
-      toast("Marked as sent. Follow-up scheduled.");
+      toast(lead.viewedDemo ? "Follow-up marked sent." : "Marked as sent. Follow-up scheduled.");
+      onManualSent?.(r.lead);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -450,6 +469,41 @@ function LeadView({
     setBusy(null);
   }
 
+  // Viewed-demo follow-up on an app the card has no one-press for: WhatsApp Web with the text filled in, or the
+  // page's Messenger chat (text copied). Opens in this tab, pinned, so the panel keeps the lead for Mark sent.
+  // A website lead's Instagram uses the one-press DM on that profile.
+  async function openFollowUp() {
+    const v = lead.viewer;
+    if (!v) return;
+    setBusy("chat");
+    setError(null);
+    try {
+      const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (t?.id == null) throw new Error("No active tab");
+      let msg = text;
+      if (!msg.trim()) {
+        msg = (await call<{ text: string }>(`/api/ext/leads/${lead.kind}/${lead.id}/draft`, { body: { channel } })).text;
+        setText(msg);
+      }
+      await copyText(msg);
+      onDm({ tabId: t.id, kind: lead.kind, id: lead.id });
+      if (channel === "instagram" && lead.kind === "website" && v.instagram) {
+        const noButton = await startDm(t.id, { ...lead, url: v.instagram }, "instagram", () => {}, msg);
+        toast(noButton ? "Their Instagram has no Message button. Try WhatsApp or Messenger." : "Message typed. Check it and press Send. Ledo marks it sent.");
+      } else {
+        const url = channel === "whatsapp" && v.whatsapp
+          ? `https://web.whatsapp.com/send?phone=${v.whatsapp}&text=${encodeURIComponent(msg)}`
+          : channel === "messenger" && v.facebook ? `https://m.me/${fbHandle(v.facebook)}` : null;
+        if (!url) throw new Error("No way to reach them on that app. Pick another channel.");
+        await chrome.tabs.update(t.id, { url });
+        toast(channel === "whatsapp" ? "WhatsApp opens with the message typed. Press Send there, then Mark sent." : "Message copied. Paste it in Messenger, send it, then Mark sent.");
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  }
+
   // Facebook: one press comments on their latest post, marks it sent and loads the next Facebook lead (not posting to it).
   async function postComment() {
     setBusy("chat");
@@ -461,7 +515,8 @@ function LeadView({
       const sent = await startComment(t.id, lead, (x) => (setText(x), copyText(x)), text);
       onLead(sent);
       toast(`Commented on ${lead.name}'s latest post. Marked sent.`);
-      await onNext(sent).catch((e) => toast((e as Error).message, "error"));
+      if (onManualSent) onManualSent(sent);
+      else await onNext(sent).catch((e) => toast((e as Error).message, "error"));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -510,9 +565,16 @@ function LeadView({
   const handoff = lead.status === "handoff";
   const canMessage = !!lead.demoUrl && !building && lead.stage !== "failed" && lead.stage !== "rejected" && lead.stage !== "skipped" && !handoff;
   const contacted = ["contacted", "replied", "closed"].includes(lead.stage);
+  const viewer = lead.viewer;
   const chat = dmChannel(lead, channel);
   const comment = canComment(lead, channel);
-  const oneTap = !!chat || comment;
+  // Viewers: WhatsApp / Messenger open with the message; a website lead's Instagram gets the one-press DM.
+  const followUpApp = !!viewer && !chat &&
+    ((channel === "whatsapp" && !!viewer.whatsapp) || (channel === "messenger" && !!viewer.facebook) || (channel === "instagram" && lead.kind === "website" && !!viewer.instagram));
+  const channels = viewer && lead.kind === "website"
+    ? CHANNELS.filter((c) => (c.value === "whatsapp" && viewer.whatsapp) || (c.value === "instagram" && viewer.instagram) || (c.value === "messenger" && viewer.facebook))
+    : CHANNELS;
+  const oneTap = !!chat || comment || followUpApp;
 
   return (
     <Card className={cx("overflow-hidden", celebrate && "ring-1 ring-accent/40")}>
@@ -574,6 +636,8 @@ function LeadView({
           </Button>
         )}
 
+        {viewer && <ViewerGuide viewer={viewer} />}
+
         {building ? <Stepper lead={lead} /> : lead.demoUrl && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
 
         {handoff && !claimedByOther && <FormHandoff lead={lead} onLead={onLead} onNext={onNext} />}
@@ -591,7 +655,7 @@ function LeadView({
                   setSubject(null);
                 }}
               >
-                {CHANNELS.map((c) => (
+                {channels.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -603,6 +667,11 @@ function LeadView({
               {chat && (
                 <Button variant="primary" size="lg" loading={busy === "chat"} onClick={() => openChat(chat)} disabled={!!busy}>
                   {busy !== "chat" && <MessageCircle className="h-4 w-4" />} Open chat
+                </Button>
+              )}
+              {followUpApp && (
+                <Button variant="primary" size="lg" loading={busy === "chat"} onClick={openFollowUp} disabled={!!busy || !!claimedByOther}>
+                  {busy !== "chat" && <MessageCircle className="h-4 w-4" />} {channel === "whatsapp" ? "Open WhatsApp" : channel === "messenger" ? "Open Messenger" : "Open chat"}
                 </Button>
               )}
               {comment && (
@@ -660,7 +729,8 @@ function LeadView({
                 <p className="text-center text-2xs text-subtle">
                   {comment
                     ? "Post comment comments on their latest post and marks it sent. Commented by hand? Mark sent."
-                    : chat ? "Open chat marks it sent when you press Send. Sent another way? Mark sent." : "Paste and press Send yourself, then mark it sent."}
+                    : chat || (followUpApp && channel === "instagram") ? "Open chat marks it sent when you press Send. Sent another way? Mark sent."
+                      : followUpApp ? "Send it there, then come back and press Mark sent." : "Paste and press Send yourself, then mark it sent."}
                 </p>
               </div>
             )}
@@ -668,6 +738,36 @@ function LeadView({
         )}
       </div>
     </Card>
+  );
+}
+
+/** "https://facebook.com/oaktree/" -> "oaktree"; profile.php?id=123 -> "123". */
+const fbHandle = (url: string) => {
+  try {
+    const u = new URL(url);
+    return u.searchParams.get("id") ?? u.pathname.split("/").filter(Boolean).pop() ?? "";
+  } catch {
+    return url;
+  }
+};
+
+/** Why this lead is warm and the best way to reach them: the server's signals, best move first. */
+function ViewerGuide({ viewer }: { viewer: NonNullable<LeadCard["viewer"]> }) {
+  const [best, ...rest] = viewer.signals;
+  return (
+    <div className="space-y-2 rounded-lg border border-tone-amber/30 bg-tone-amber/[0.07] p-3 text-[13px]">
+      <div className="flex items-center gap-1.5 font-medium text-tone-amber">
+        <Flame className="h-4 w-4" /> Warm lead{viewer.place ? `, ${viewer.place}` : ""}
+      </div>
+      {best && <p className="font-medium text-fg">{best}</p>}
+      <ul className="space-y-1 text-muted">
+        {rest.map((s) => (
+          <li key={s} className="flex gap-1.5">
+            <span className="text-subtle">·</span> {s}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

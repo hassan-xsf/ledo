@@ -30,8 +30,24 @@ export type LeadCard = {
   contactedAt: string | null;
   contactedBy: string | null;
   createdAt: string;
-  viewedDemo?: boolean; // contacted social lead that opened its demo: stage "ready", draft is the follow-up
+  viewedDemo?: boolean; // contacted lead that really opened its demo: stage "ready", draft is the follow-up
+  viewer?: Viewer; // viewed-demo leads: what we know and how to reach them
   contactForm?: ContactForm; // handoff leads only: the form a person finishes
+};
+
+/** A warm lead: opened the demo after our message (server: src/lib/outreach/viewers.ts). */
+export type Viewer = {
+  views: number;
+  firstAt: string;
+  lastAt: string;
+  device: string;
+  place: string;
+  via: string;
+  contactedAt: string | null;
+  whatsapp: string | null; // digits, country code first
+  instagram: string | null;
+  facebook: string | null;
+  signals: string[]; // best move first
 };
 
 export type ContactForm = {

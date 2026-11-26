@@ -21,6 +21,8 @@ const fresh = renderFollowUp(t, DEFAULT_SETTINGS);
 assert.equal(fresh.subject, "Your Oak Tree Care demo");
 assert.ok(fresh.body.startsWith("Hi Mike,") && fresh.body.includes("https://oak.kyne.dev") && /\?\n\n/.test(fresh.body));
 assert.ok(!/\d{3}[ -]?\d{3}/.test(fresh.body.replace(/https?:\S+/g, ""))); // no phone number
+// Never tell them we saw them open it.
+for (const t of [fresh.body, DEFAULT_SETTINGS.followUpTemplate.social]) assert.ok(!/noticed|saw you|checked out|had a look/i.test(t));
 assert.equal(renderFollowUp(t, DEFAULT_SETTINGS, "Redesigned website for Oak").subject, "Re: Redesigned website for Oak");
 assert.equal(renderFollowUp(t, DEFAULT_SETTINGS, "RE: hi").subject, "RE: hi");
 

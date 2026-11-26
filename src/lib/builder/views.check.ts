@@ -1,6 +1,6 @@
 import "@/lib/load-env";
 import assert from "node:assert/strict";
-import { describeView, deviceOf, socialViewSkip, viewSlug } from "./views";
+import { describeView, deviceOf, viewSkip, viewSlug } from "./views";
 
 /** Self-check for demo-view parsing:  npx tsx src/lib/builder/views.check.ts */
 
@@ -26,10 +26,15 @@ assert.equal(describeView({ country: "US" }), "Demo opened from US on unknown de
 
 console.log("views checks passed");
 
-// Social views: only a real visitor at least 2 minutes after our DM counts.
+// Views: only a real visitor at least 3 minutes after our message counts.
 const sent = new Date("2026-11-19T17:00:00Z"), at = (s: number) => sent.getTime() + s * 1000;
-assert.equal(socialViewSkip({}, null, at(600)), "before our DM");
-assert.equal(socialViewSkip({}, sent, at(12)), "link preview right after our DM");
-assert.equal(socialViewSkip({ likelyBot: true, botReason: "datacenter: AS32934" }, sent, at(600)), "datacenter: AS32934");
-assert.equal(socialViewSkip({ botReason: "self" }, sent, at(600)), "self");
-assert.equal(socialViewSkip({}, sent, at(600)), "");
+assert.equal(viewSkip({}, null, at(600)), "before our message");
+assert.equal(viewSkip({}, sent, at(-60)), "before our message");
+assert.equal(viewSkip({}, sent, at(12)), "link scan right after our message");
+assert.equal(viewSkip({ likelyBot: true, botReason: "datacenter: AS32934" }, sent, at(600)), "datacenter: AS32934");
+assert.equal(viewSkip({ botReason: "self" }, sent, at(600)), "self");
+assert.equal(viewSkip({ asOrganization: "Palo Alto Networks, Inc" }, sent, at(600)), "scanner network: Palo Alto Networks, Inc");
+assert.equal(viewSkip({ asOrganization: "VPN Consumer Tampa, United States of America" }, sent, at(600)).startsWith("scanner"), true);
+assert.equal(viewSkip({ asOrganization: "AT&T Enterprises, LLC" }, sent, at(600)), "");
+assert.equal(viewSkip({}, sent, at(600)), "");
+console.log("view filter checks passed");

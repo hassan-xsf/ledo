@@ -18,7 +18,8 @@ export function dmChannel(l: LeadCard, channel = l.channel): DmChannel | null {
 
 /** Facebook leads on the Messenger (Facebook) channel: one press comments on their latest post. */
 export const canComment = (l: LeadCard, channel = l.channel) =>
-  l.kind === "social" && l.platform === "facebook" && !!l.demoUrl && ["ready", "contacted"].includes(l.stage) && (channel ?? "messenger") === "messenger";
+  // A viewed-demo follow-up is a private message, never a second public comment.
+  !l.viewedDemo && l.kind === "social" && l.platform === "facebook" && !!l.demoUrl && ["ready", "contacted"].includes(l.stage) && (channel ?? "messenger") === "messenger";
 
 // Same page = same host (minus www./m.), path and profile.php id; other query params and hashes are noise.
 const pageKey = (u = "") => {

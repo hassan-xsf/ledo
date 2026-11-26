@@ -63,17 +63,17 @@ Thanks,
     subject: "Your {{businessName}} demo",
     body: `Hi {{firstName}},
 
-I noticed you had a look at the demo I made for {{businessName}}: {{demoUrl}}
+Following up on the new {{businessName}} website I sent over: {{demoUrl}}
 
-If something about it isn't right (the colors, the photos, the wording), just reply and tell me what to change and I'll fix it.
+If anything about it isn't right (the colors, the photos, the wording), just reply and tell me what to change and I'll fix it.
 
-Otherwise, want me to set it up as your new site?
+Want me to set it up as your new site?
 
 {{senderName}}
 {{senderCompany}}
 
 Don't want to hear from me again? {{unsubscribeUrl}}`,
-    social: `Hi! Saw you checked out the site I made you: {{demoUrl}}
+    social: `Hi! Just following up on the site I made you: {{demoUrl}}
 
 If anything's off, tell me and I'll change it. Or want me to set it up for you?`,
   },

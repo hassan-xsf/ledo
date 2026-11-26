@@ -11,6 +11,10 @@ The extension never sends a message by itself. A person always presses Send in I
 
 **One-press DM (Instagram, Facebook Messenger).** In the Queue (or Mine), clicking a ready Instagram lead on the Instagram DM channel, or a Facebook lead on Messenger, gets the draft (which claims the lead), opens their profile or page in the current tab, clicks **Message**, and types the draft into the chat box. The draft is also copied to the clipboard. **This page** has the same flow as **Open chat**, and keeps showing that lead while the tab is inside the chat. The person checks it and presses Send. A send is detected when the chat box empties and the message's opening shows up in the thread. Clearing the box by hand doesn't count. The page then tells the service worker, which calls `POST /api/ext/leads/social/:id/sent` with the text actually sent, pushes the updated lead to the panel (so it shows as contacted at once), and shows a notification. The listener stops after one send or 30 minutes. **Mark sent** is always visible: without a draft open, it records the stored draft. Code: `extension/src/dm.ts`.
 
+**Viewed tab.** Leads who opened their demo but haven't replied, with a **Warm lead** box (how often and when they opened it, how we first reached them, the best move). The draft is a curated AI follow-up (`src/lib/outreach/viewers.ts`) that never says we saw them open it. Website leads get a new app: **Open WhatsApp** (WhatsApp Web with the message typed in), their Instagram (one-press DM), or **Open Messenger** on their Facebook page (text copied). After Mark sent (or a detected Instagram send) the lead leaves the tab (`viewer_follow_up` event). Facebook viewers get a private message, never a second public comment.
+
+**Autopilot.** In Queue and Viewed, **Autopilot** opens the first lead, and after each recorded send (detected or Mark sent) waits 4-9 s and opens the next one on the same tab and filter. A person still presses every Send. It stops when the list is empty, on **Stop**, or after 25 sends (bursts of DMs to strangers trip Instagram's limits).
+
 **Forms tab.** The bot never solves captchas. A website lead whose contact form has a captcha, or whose form the bot kept failing to send, moves to status `handoff` instead of `failed` (only when the form is its last channel: a lead with an email gets the email). The Forms tab lists these leads. Click one to open its contact page. **This page** then shows **Go to form**, **Fill** (types the sender profile and AI draft into the form, never touches the captcha, never presses Send), the editable message, **Mark sent**, and **Can't send it** (marks the lead failed with a reason). Opening a lead claims it for 30 minutes so two people don't send the same form. Sends made by hand count toward `dailyOutreachCap`. When the cap is reached, the tab shows nothing until the next day.
 
 ## Layout
@@ -149,6 +153,7 @@ Response: `{ ok, items: LeadCard[], note?: string }`. `note` explains why the li
 |---|---|
 | `ready` | Instagram / Facebook leads with a demo that nobody has contacted yet, ready drafts first. Website leads are left to the outreach bot (and Forms). |
 | `forms` | `handoff` website leads that nobody else holds, oldest demo first. They need a person to send the contact form. |
+| `viewed` | Warm leads: contacted website and social leads that really opened their demo (`viewSkip` in `src/lib/builder/views.ts` drops scanners, VPNs, link previews and views within 3 min of our message), newest view first. Cards carry `viewer` (views, place, device, WhatsApp number, Instagram / Facebook, and `signals`: the best move first). |
 | `mine` | Leads this user created with the extension (the last 50), newest first |
 
 `q` filters by name, handle or domain.

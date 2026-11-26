@@ -36,6 +36,15 @@ assert.equal(checkDraft("form", fs, fixed, vars), null);
 assert.equal(tidyDraft("form", fixed, vars), fixed);
 assert.equal(tidyDraft("form", fb, vars), fb);
 assert.ok(tidyDraft("form", fb.replace("Hi there,\n\n", "Hi E.C.O. Landscaping team, "), vars).startsWith("Hi E.C.O. Landscaping team,\n\nHassan here"));
+// The model's most common slip (474 drafts in one week): the greeting without its comma. Repaired, not thrown away.
+for (const g of ["Hi Oak Tree Care team", "Hi Mike", "Hi there!"]) {
+  const d = tidyDraft("form", fb.replace("Hi there,", g), vars);
+  assert.ok(d.startsWith(`${g.replace(/!$/, "")},\n\n`), d.slice(0, 40));
+  assert.equal(checkDraft("form", fs, d, vars), null);
+}
+// Shouting copied from their site is title-cased; short codes (LLC, TX) and HTTPS stay.
+assert.ok(tidyDraft("form", fb.replace("built from", "built from your TREE SERVICE LLC work in TX and"), vars).includes("your Tree Service LLC work in TX"));
+assert.ok(tidyDraft("form", fb.replace("built from", "built on HTTPS from"), vars).includes("on HTTPS from"));
 // Structure that tidyDraft can't fix is rejected.
 assert.equal(checkDraft("form", fs, fb.replace(/\n\n/g, " "), vars), "no paragraph breaks");
 assert.equal(checkDraft("form", fs, fb.replace("Hi there,\n\n", "Hi there, "), vars), "greeting not on its own line");
