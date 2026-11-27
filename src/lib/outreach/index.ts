@@ -10,7 +10,7 @@ import { pickEmailSlot, type EmailRoute, type EmailSlot, type RouteState } from 
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
 import { renderFollowUp, renderFormMessage, unsubscribeUrl, type RenderedMessage } from "./templates";
-import { leadTimeZone, localHour } from "./timezone";
+import { inSendWindow, leadTimeZone, pickOpen } from "./timezone";
 
 export { sendTestEmail } from "./email";
 export { checkDraft, draftOutreach, type Draft, type OutreachCopy } from "./ai-copy";
@@ -52,13 +52,7 @@ async function pause(ms: number) {
   for (const end = Date.now() + ms; !stopping && Date.now() < end; ) await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
 }
 
-/** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's). Supports windows that wrap midnight. */
-export function inSendWindow(now: Date, limits: Pick<Settings["limits"], "sendWindowStartHour" | "sendWindowEndHour">, timeZone?: string | null): boolean {
-  const h = localHour(now, timeZone);
-  const { sendWindowStartHour: start, sendWindowEndHour: end } = limits;
-  if (start === end) return true;
-  return start < end ? h >= start && h < end : h >= start || h < end;
-}
+export { inSendWindow, pickOpen };
 
 /**
  * Sends allowed by now so the daily cap spreads across the send window
@@ -163,7 +157,11 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
     result[queued === "sent" ? "succeeded" : "failed"]++;
   }
   const room = Math.min(opts.limit ?? limits.outreachBatch, remaining - (queued ? 1 : 0));
-  const batch = room > 0 ? await claimLeads("demo_ready", room, opts.leadId) : [];
+  // Leads sit in city blocks, so a plain batch of `room` is often all one closed timezone. Claim a wider pool and
+  // send only leads inside their send window; closed ones wait an hour, spare open ones go straight back.
+  const pool = room > 0 ? await claimLeads("demo_ready", manual || opts.leadId ? room : Math.min(room * 10, 200), opts.leadId) : [];
+  const { batch, closed, spare } = manual || opts.leadId ? { batch: pool, closed: [], spare: [] } : pickOpen(pool, new Date(), limits, room);
+  await Promise.all([...closed.map((l) => releaseLead(l.id, 60)), ...spare.map((l) => releaseLead(l.id))]);
   if (batch.length === 0) return result.processed ? result : empty("No leads ready for outreach");
 
   try {

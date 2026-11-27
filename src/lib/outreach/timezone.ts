@@ -34,3 +34,19 @@ export function localHour(now: Date, timeZone?: string | null): number {
   if (!timeZone) return now.getHours();
   return Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone }).format(now));
 }
+
+type SendWindow = { sendWindowStartHour: number; sendWindowEndHour: number };
+
+/** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's). Supports windows that wrap midnight. */
+export function inSendWindow(now: Date, limits: SendWindow, timeZone?: string | null): boolean {
+  const h = localHour(now, timeZone);
+  const { sendWindowStartHour: start, sendWindowEndHour: end } = limits;
+  if (start === end) return true;
+  return start < end ? h >= start && h < end : h >= start || h < end;
+}
+
+/** Split claimed leads: up to `room` inside their own send window to contact now, the closed ones, and open spares. */
+export function pickOpen<T extends { address: string | null }>(pool: T[], now: Date, limits: SendWindow, room: number) {
+  const open = pool.filter((l) => inSendWindow(now, limits, leadTimeZone(l.address)));
+  return { batch: open.slice(0, room), spare: open.slice(room), closed: pool.filter((l) => !open.includes(l)) };
+}
