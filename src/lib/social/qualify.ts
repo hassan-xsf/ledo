@@ -152,7 +152,7 @@ export async function aiVerdict(lead: SocialLead, niche: string | undefined, fee
     task: "qualify_social",
     system: [
       "You review public Instagram/Facebook accounts for a web studio that builds websites for small local service businesses.",
-      "isSeller: true only if the account is a real small local business that does the expected niche's work for customers itself (e.g. a landscaping crew, lawn care company, tree service) in a city or area.",
+      "isSeller: true only if the account is a real small local business that does the expected niche's work for customers itself (e.g. an HVAC contractor, plumber, electrician, roofer or landscaping crew) in a city or area.",
       "isSeller false for: personal accounts, employees, influencers, artists, meme/fan/inspiration/repost pages, magazines, tourism or government pages, charities, architects or designers with no install crew, manufacturers, suppliers, nurseries/stores, equipment brands, franchises and big companies, and anything outside the niche (spas, salons, restaurants, real estate...).",
       "products: up to 8 products you can see in captions, with the price exactly as written if shown.",
       "market: city/country they sell in. language: main language of captions (e.g. English, Urdu, Roman Urdu, Arabic).",
