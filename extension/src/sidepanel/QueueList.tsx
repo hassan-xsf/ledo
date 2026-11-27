@@ -103,7 +103,7 @@ export function QueueList({
       {tab === "forms" && counts.website !== undefined && <p className="text-xs text-muted">{counts.website} left</p>}
       {onAutopilot && !!items?.length && (
         <Button variant="primary" className="w-full" onClick={() => onAutopilot(items[0])}>
-          <Play className="h-4 w-4" /> Autopilot: work through {items.length === 50 ? "the list" : `all ${items.length}`}
+          <Play className="h-4 w-4" /> {tab === "forms" ? "Start" : "Autopilot"}: work through {items.length === 50 ? "the list" : `all ${items.length}`}
         </Button>
       )}
 

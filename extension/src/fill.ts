@@ -136,3 +136,60 @@ export function fillContactForm(form: ContactForm, values: FormValues): { filled
   (formEl as HTMLElement).scrollIntoView({ block: "center", behavior: "smooth" });
   return { filled, found: true };
 }
+
+/** Page → panel when a filled form looks sent. */
+export type FormSent = { type: "ledo-form-sent"; leadId: number; how: "text" | "form_gone" | "navigated" };
+
+/**
+ * Runs in the form's page after Fill (isolated world). Self-contained: no imports.
+ * After the person presses their Send, reports the form as sent when new thank-you text shows, the form disappears,
+ * or the page navigates away. The panel then shows a short "Looks sent" countdown they can cancel, so a false hit
+ * costs one click. Text regex mirrors SUCCESS_TEXT in src/lib/outreach/form.ts.
+ */
+export function watchFormSent(leadId: number, selector: string): void {
+  const w = window as unknown as { __ledoForm?: AbortController };
+  w.__ledoForm?.abort(); // a second Fill replaces the first watcher
+  const ac = new AbortController();
+  w.__ledoForm = ac;
+  setTimeout(() => ac.abort(), 30 * 60_000);
+
+  const SUCCESS = /thank(s| you)|received|we('|’)?ll be in touch|we will (be in touch|get back|contact)|get back to you|message (has been |was )?sent|successfully|submitted/gi;
+  const hits = () => (document.body?.innerText.match(SUCCESS) ?? []).length;
+  const visible = (el: Element) => el.isConnected && el.getClientRects().length > 0;
+  const all = (s: string) => {
+    try {
+      return [...document.querySelectorAll(s)];
+    } catch {
+      return [];
+    }
+  };
+  const formEl = [selector, "form:has(textarea)", "form:has(input[type=email])"].map((s) => all(s).find(visible)).find(Boolean) ?? null;
+  const base = hits();
+  let watching = false;
+  const report = (how: FormSent["how"]) => {
+    if (ac.signal.aborted) return;
+    ac.abort();
+    chrome.runtime.sendMessage({ type: "ledo-form-sent", leadId, how } satisfies FormSent).catch(() => {});
+  };
+  // Their Send: a submit event, or a click on a button in the form or labelled like one (Wix keeps it outside the <form>).
+  const onSend = (e: Event) => {
+    if (e.type === "click") {
+      const b = (e.target as Element).closest?.("button, input[type=submit], input[type=button], [role=button], a");
+      if (!b || !(formEl?.contains(b) || /send|submit|contact|request|get|book/i.test(b.textContent || (b as HTMLInputElement).value || ""))) return;
+    }
+    if (watching) return;
+    watching = true;
+    const until = Date.now() + 30_000;
+    const tick = () => {
+      if (ac.signal.aborted) return;
+      if (hits() > base) return report("text");
+      if (formEl && !visible(formEl)) return report("form_gone");
+      if (Date.now() < until) setTimeout(tick, 500);
+      else watching = false; // nothing happened (captcha rejected it?): the next press watches again
+    };
+    setTimeout(tick, 500);
+  };
+  document.addEventListener("submit", onSend, { capture: true, signal: ac.signal });
+  document.addEventListener("click", onSend, { capture: true, signal: ac.signal });
+  window.addEventListener("pagehide", () => watching && report("navigated"), { signal: ac.signal });
+}

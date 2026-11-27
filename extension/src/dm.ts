@@ -73,7 +73,7 @@ export async function startDm(tabId: number, l: LeadCard, channel: DmChannel, on
   if (!r?.ok) throw new Error(r?.error ?? "Couldn't reach the chat");
 }
 
-function tabLoaded(tabId: number) {
+export function tabLoaded(tabId: number) {
   return new Promise<void>((resolve) => {
     const done = () => (chrome.tabs.onUpdated.removeListener(on), clearTimeout(t), resolve());
     const on = (id: number, info: chrome.tabs.OnUpdatedInfo) => id === tabId && info.status === "complete" && done();

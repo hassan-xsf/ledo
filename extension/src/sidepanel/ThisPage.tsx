@@ -3,8 +3,8 @@ import {
   Check, ClipboardPen, Copy, ExternalLink, Flame, Link2, MessageCircle, MessageSquare, MousePointerClick, PartyPopper, RefreshCw, Send, SkipForward, TriangleAlert, Users, Wand2,
 } from "lucide-react";
 import { ApiError, call } from "../api";
-import { canComment, dmChannel, startComment, startDm, type DmChannel, type LeadUpdate } from "../dm";
-import { fillContactForm } from "../fill";
+import { canComment, dmChannel, startComment, startDm, tabLoaded, type DmChannel, type LeadUpdate } from "../dm";
+import { fillContactForm, watchFormSent, type FormSent } from "../fill";
 import { ViewedDemo } from "./QueueList";
 import { extractSnapshot } from "../snapshot";
 import { addBuild, removeBuild } from "../storage";
@@ -496,7 +496,19 @@ function LeadView({
           : channel === "messenger" && v.facebook ? `https://m.me/${fbHandle(v.facebook)}` : null;
         if (!url) throw new Error("No way to reach them on that app. Pick another channel.");
         await chrome.tabs.update(t.id, { url });
-        toast(channel === "whatsapp" ? "WhatsApp opens with the message typed. Press Send there, then Mark sent." : "Message copied. Paste it in Messenger, send it, then Mark sent.");
+        if (channel !== "whatsapp") toast("Message copied. Paste it in Messenger, send it, then Mark sent.");
+        else {
+          toast("Opening WhatsApp…");
+          await tabLoaded(t.id);
+          const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: whatsAppState });
+          const state = res?.result as Awaited<ReturnType<typeof whatsAppState>> | undefined;
+          if (state === "invalid") {
+            const alt = channels.find((c) => c.value !== "whatsapp")?.value as Channel | undefined;
+            if (alt) setChannel(alt);
+            toast(`${lead.name} isn't on WhatsApp.${alt ? ` Switched to ${alt === "instagram" ? "Instagram" : "Messenger"}: press Open again.` : " Try another way."}`, "error");
+          } else if (state === "login") toast("Log in to WhatsApp Web (scan the QR with your phone), then press Open WhatsApp again.", "error");
+          else toast("WhatsApp is open with the message typed. Press Send there, then Mark sent.");
+        }
       }
     } catch (e) {
       setError((e as Error).message);
@@ -741,6 +753,23 @@ function LeadView({
   );
 }
 
+/**
+ * Runs in web.whatsapp.com/send?phone=… (self-contained). WhatsApp Web itself answers whether the number is registered:
+ * the chat box opens ("ok"), or it pops "Phone number shared via url is invalid" ("invalid").
+ * "login" = the QR screen; "unknown" = no answer within 30 s.
+ */
+export async function whatsAppState(): Promise<"ok" | "invalid" | "login" | "unknown"> {
+  const until = Date.now() + 30_000;
+  while (Date.now() < until) {
+    const body = document.body?.innerText ?? "";
+    if (/phone number shared via url is invalid|isn.?t on whatsapp|not on whatsapp/i.test(body)) return "invalid";
+    if (document.querySelector('footer [contenteditable="true"]')) return "ok";
+    if (document.querySelector('canvas[aria-label*="scan" i], [data-ref] canvas') || /use whatsapp on your computer|scan to log in|log in with phone number/i.test(body)) return "login";
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return "unknown";
+}
+
 /** "https://facebook.com/oaktree/" -> "oaktree"; profile.php?id=123 -> "123". */
 const fbHandle = (url: string) => {
   try {
@@ -774,6 +803,8 @@ function ViewerGuide({ viewer }: { viewer: NonNullable<LeadCard["viewer"]> }) {
 /* ---------- handoff: a person finishes the contact form ---------- */
 
 const SKIP_REASONS = ["Form is broken", "Site is down", "No form on the site", "Not a real business"];
+/** Seconds the "Looks sent" banner waits so a person can cancel a wrong detection. */
+const AUTO_SENT_SECONDS = 4;
 
 function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: LeadCard) => void; onNext: (from: LeadCard) => Promise<void> }) {
   const toast = useToast();
@@ -799,16 +830,49 @@ function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: Lea
   };
   useEffect(() => void load(), [lead.id]);
 
+  // Fill as soon as the form is loaded. Retried because many forms render late from JS.
+  const autoFilled = useRef(false);
+  useEffect(() => {
+    if (!data || autoFilled.current) return;
+    autoFilled.current = true;
+    void (async () => {
+      for (const wait of [0, 1500, 4000]) {
+        await new Promise((r) => setTimeout(r, wait));
+        if (await fill(true)) return;
+      }
+      setError("No contact form on this page. Press Go to form, or open the form yourself (some open from a button), then Fill.");
+    })();
+  }, [data]);
+
+  // Their Send was pressed and the page looks sent (fill.ts watchFormSent): count down, then Mark sent and open the next form.
+  const [autoSent, setAutoSent] = useState<number | null>(null);
+  useEffect(() => {
+    const on = (m: FormSent) => m?.type === "ledo-form-sent" && m.leadId === lead.id && setAutoSent((s) => s ?? AUTO_SENT_SECONDS);
+    chrome.runtime.onMessage.addListener(on);
+    return () => chrome.runtime.onMessage.removeListener(on);
+  }, [lead.id]);
+  useEffect(() => {
+    if (autoSent == null) return;
+    if (autoSent === 0) return void (setAutoSent(null), markSent());
+    const t = setTimeout(() => setAutoSent((s) => (s == null ? s : s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [autoSent]);
+
   async function goToForm() {
     if (!data) return;
     const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (t?.id != null) await chrome.tabs.update(t.id, { url: data.form.pageUrl });
+    if (t?.id == null) return;
+    await chrome.tabs.update(t.id, { url: data.form.pageUrl });
+    await tabLoaded(t.id);
+    await fill();
   }
 
-  async function fill() {
-    if (!data) return;
-    setBusy("fill");
+  /** Types the form in and starts watching for their Send. `quiet`: an auto attempt that reports nothing when the form isn't there yet. */
+  async function fill(quiet = false): Promise<boolean> {
+    if (!data) return false;
+    if (!quiet) setBusy("fill");
     setError(null);
+    let ok = false;
     try {
       const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (t?.id == null) throw new Error("No active tab");
@@ -818,14 +882,22 @@ function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: Lea
         args: [data.form, { ...data.values, message: text }],
       });
       const r = res?.result as { filled: number; found: boolean } | undefined;
-      if (!r?.found) setError("No contact form on this page. Press Go to form, or open the form yourself (some open from a button), then Fill again.");
+      if (r?.found) {
+        ok = true;
+        await chrome.scripting.executeScript({ target: { tabId: t.id }, func: watchFormSent, args: [lead.id, data.form.selector] });
+      }
+      if (!r?.found) !quiet && setError("No contact form on this page. Press Go to form, or open the form yourself (some open from a button), then Fill again.");
       else if (r.filled === 0) setError("Found the form but filled nothing. Fill it by hand.");
-      else toast(`Filled ${r.filled} field${r.filled === 1 ? "" : "s"}. Check it, solve the captcha, press Send.`);
+      else toast(`Filled ${r.filled} field${r.filled === 1 ? "" : "s"}. ${data.form.hasCaptcha ? "Solve the captcha, then" : "Check it, then"} press their Send.`);
     } catch (e) {
-      setError(`Can't fill this page: ${(e as Error).message}`);
+      if (!quiet) setError(`Can't fill this page: ${(e as Error).message}`);
     }
-    setBusy(null);
+    if (!quiet) setBusy(null);
+    return ok;
   }
+
+  // Every way out of a form opens the next one, so nobody has to go back to the Forms tab.
+  const next = (l: LeadCard) => onNext(l).catch((e) => toast((e as Error).message, "error"));
 
   async function markSent() {
     setBusy("sent");
@@ -835,7 +907,8 @@ function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: Lea
         body: { text, channel: "form", subject: data?.values.subject },
       });
       onLead(r.lead);
-      toast("Marked as sent.");
+      toast("Marked as sent. Opening the next form…");
+      void next(r.lead);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -848,7 +921,8 @@ function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: Lea
     try {
       const r = await call<{ lead: LeadCard }>(`/api/ext/leads/website/${lead.id}/skip`, { body: { reason: reason.trim() } });
       onLead(r.lead);
-      toast("Skipped.");
+      toast("Skipped. Opening the next form…");
+      void next(r.lead);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -886,16 +960,25 @@ function FormHandoff({ lead, onLead, onNext }: { lead: LeadCard; onLead: (l: Lea
       <div className="flex gap-2 rounded-lg border border-tone-amber/30 bg-tone-amber/10 px-3 py-2 text-[13px] text-tone-amber">
         <ClipboardPen className="mt-0.5 h-4 w-4 shrink-0" />
         <span>
-          {captcha ? `Their form has a ${data.form.captchaType ?? "captcha"}.` : "The bot couldn't send their form."} Fill it,{" "}
-          {captcha ? "solve the captcha, " : ""}press their Send, then Mark sent.
+          {captcha ? `Their form has a ${data.form.captchaType ?? "captcha"}.` : "The bot couldn't send their form."} Ledo fills it in.{" "}
+          {captcha ? "Solve the captcha and press" : "Press"} their Send. Ledo marks it sent and opens the next one.
         </span>
       </div>
+      {autoSent != null && (
+        <div role="status" className="flex items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-[13px] text-accent">
+          <Check className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1">Looks sent. Marking sent in {autoSent}s…</span>
+          <Button className="h-7 px-2.5 text-xs" onClick={() => setAutoSent(null)}>
+            Not sent
+          </Button>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <Button onClick={goToForm} disabled={!!busy}>
           <ExternalLink className="h-4 w-4" /> Go to form
         </Button>
-        <Button variant="primary" onClick={fill} loading={busy === "fill"} disabled={!!busy}>
-          {busy !== "fill" && <Wand2 className="h-4 w-4" />} Fill
+        <Button variant="primary" onClick={() => fill()} loading={busy === "fill"} disabled={!!busy}>
+          {busy !== "fill" && <Wand2 className="h-4 w-4" />} Fill again
         </Button>
       </div>
       {data.values.subject && (

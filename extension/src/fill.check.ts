@@ -1,7 +1,7 @@
 // Run from the repo root: npx tsx extension/src/fill.check.ts  (uses the root Playwright install)
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { fillContactForm } from "./fill";
+import { fillContactForm, watchFormSent } from "./fill";
 
 // A React-style form: scraped selector for name/email/message, an unlisted required phone, a consent box,
 // a required select, an optional unknown field, a captcha response field and a submit button.
@@ -59,6 +59,29 @@ try {
 
   await page.setContent("<p>no form here</p>");
   assert.deepEqual(await page.evaluate(run(form)), { filled: 0, found: false });
+
+  // watchFormSent: thank-you text after their Send reports once; text already on the page before doesn't count.
+  const watch = `(() => { const __name = (fn) => fn; window.sent = [];
+    window.chrome = { runtime: { sendMessage: async (m) => void window.sent.push(m) } };
+    (${watchFormSent.toString()})(7, "#f"); })()`;
+  await page.setContent(`<p>Thanks for visiting</p><form id="f" onsubmit="document.body.insertAdjacentHTML('beforeend','<p>Thank you! We will get back to you.</p>');return false">
+    <textarea></textarea><button type="submit">Send</button></form><button id="other">Menu</button>`);
+  await page.evaluate(watch);
+  await page.click("#other");
+  await page.waitForTimeout(800);
+  assert.deepEqual(await page.evaluate("window.sent"), [], "unrelated click and old text don't count");
+  await page.click("button[type=submit]");
+  await page.waitForFunction("window.sent.length > 0", null, { timeout: 3000 });
+  await page.click("button[type=submit]");
+  await page.waitForTimeout(800);
+  assert.deepEqual(await page.evaluate("window.sent"), [{ type: "ledo-form-sent", leadId: 7, how: "text" }], "reports once");
+
+  // The form disappearing (replaced by a success panel without the usual words) counts too.
+  await page.setContent(`<form id="f" onsubmit="this.style.display='none';return false"><textarea></textarea><button type="submit">Go</button></form>`);
+  await page.evaluate(watch);
+  await page.click("button[type=submit]");
+  await page.waitForFunction("window.sent.length > 0", null, { timeout: 3000 });
+  assert.equal(((await page.evaluate("window.sent")) as { how: string }[])[0].how, "form_gone");
   console.log("fill checks passed");
 } finally {
   await browser.close();

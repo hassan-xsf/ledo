@@ -368,7 +368,8 @@ function Main() {
                     platform={platforms[t]}
                     setPlatform={(p) => setPlatforms((s) => ({ ...s, [t]: p }))}
                     onOpen={openLead}
-                    onAutopilot={(t === "ready" || t === "viewed") && !auto ? (first) => startAutopilot(t, first) : undefined}
+                    // Forms chain by themselves (each send or skip opens the next), so Start just opens the first.
+                    onAutopilot={t === "forms" ? openLead : (t === "ready" || t === "viewed") && !auto ? (first) => startAutopilot(t, first) : undefined}
                   />
                 );
               })()}
