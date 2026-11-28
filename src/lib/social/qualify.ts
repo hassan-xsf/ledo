@@ -6,7 +6,7 @@ import { getSettings, nicheNames, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialAiVerdict } from "@/lib/types";
 import { aiAvailable, askJson } from "@/providers/ai";
 import { claimSocial, insertSeeds, recordSocialFailure, transitionSocial } from "./leads";
-import { indianReason, isAdvertiser, painScore, painSignals, sortedPosts } from "./signals";
+import { countryReject, isAdvertiser, painScore, painSignals, sortedPosts } from "./signals";
 
 /**
  * social-qualify. Keep: sells products, no real website, posted recently,
@@ -18,6 +18,7 @@ const verdictSchema = z.object({
   isSeller: z.boolean(),
   niche: z.string().default(""),
   market: z.string().default(""),
+  country: z.string().default(""),
   language: z.string().default(""),
   products: z.array(z.object({ name: z.string(), price: z.string().optional() })).default([]),
   nicheMatch: z.boolean().default(true),
@@ -30,8 +31,8 @@ type Cfg = Settings["social"];
 /** Rule checks that need no AI. Returns the reason to reject, or null. */
 export function ruleReject(lead: SocialLead, cfg: Cfg, pain: number | null, now = Date.now()): string | null {
   if (lead.isPrivate) return "private account";
-  const indian = indianReason(lead);
-  if (indian) return `India (${indian})`;
+  const country = countryReject(lead);
+  if (country) return country;
   if (!lead.bio && lead.posts.length === 0) return "no public bio or posts";
   if (lead.followers !== null && lead.followers < cfg.minFollowers && !isAdvertiser(lead)) return `only ${lead.followers} followers`;
   if (lead.followers !== null && lead.followers > cfg.maxFollowers) return `${lead.followers} followers (too big)`;
@@ -75,8 +76,8 @@ export async function runSocialQualifyJob(opts: JobOptions = {}): Promise<JobRes
         ? null
         : !verdict.isSeller
           ? `AI: not a seller (${verdict.reason})`
-          : indianReason(lead, verdict.market)
-            ? `India (${indianReason(lead, verdict.market)})`
+          : countryReject(lead, verdict.country)
+            ? `Not a target country: ${countryReject(lead, verdict.country)} (${verdict.market || "no market"})`
           : verdict.confidence < cfg.minAiConfidence
             ? `AI unsure (${verdict.confidence.toFixed(2)}): ${verdict.reason}`
             : !verdict.nicheMatch
@@ -159,11 +160,12 @@ export async function aiVerdict(lead: SocialLead, niche: string | undefined, fee
       "isSeller: true only if the account is a real small local business that does the expected niche's work for customers itself (e.g. an HVAC contractor, plumber, electrician, roofer or landscaping crew) in a city or area.",
       "isSeller false for: personal accounts, employees, influencers, artists, meme/fan/inspiration/repost pages, magazines, tourism or government pages, charities, architects or designers with no install crew, manufacturers, suppliers, nurseries/stores, equipment brands, franchises and big companies, and anything outside the niche (spas, salons, restaurants, real estate...).",
       "products: up to 8 products you can see in captions, with the price exactly as written if shown.",
+      "country: ISO 3166-1 alpha-2 code of the country they work in (US, CA, GB, AU, AE, IN, PK, BR...), from bio, captions, phone, place names and language; \"\" if you really can't tell.",
       "market: city/country they sell in. language: main language of captions (e.g. English, Urdu, Roman Urdu, Arabic).",
       "nicheMatch: true if they fit the expected niche (always true when the niche is 'any').",
       "confidence: 0 to 1. reason: one short sentence.",
       feedback ? `People reviewing your earlier picks skipped these accounts; avoid similar ones:\n${feedback}` : "",
-      'Return {"isSeller":bool,"niche":string,"market":string,"language":string,"products":[{"name":string,"price":string}],"nicheMatch":bool,"confidence":number,"reason":string}.',
+      'Return {"isSeller":bool,"niche":string,"market":string,"country":string,"language":string,"products":[{"name":string,"price":string}],"nicheMatch":bool,"confidence":number,"reason":string}.',
     ]
       .filter(Boolean)
       .join("\n"),
@@ -194,6 +196,7 @@ function mockVerdict(lead: SocialLead, niche: string | undefined, settings: Sett
     isSeller: seller,
     niche: niche ?? lead.category ?? "products",
     market: "",
+    country: "",
     language: /\b(hai|kya|kitne|aap|bhai|ji)\b/i.test(text) ? "Roman Urdu" : "English",
     products,
     nicheMatch: true,

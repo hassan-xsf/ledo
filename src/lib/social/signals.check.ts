@@ -1,7 +1,7 @@
 import "@/lib/load-env";
 import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { classifyLinks, extractWhatsapp, indianReason, normalizePhone, painScore, painSignals, chooseChannel, linkTypeOf } from "./signals";
+import { classifyLinks, countryReject, extractWhatsapp, indianReason, normalizePhone, painScore, painSignals, chooseChannel, linkTypeOf } from "./signals";
 import { normalizeHandle } from "./leads";
 import { parseSearchResult, postOwner } from "./discover";
 import { deepLink } from "./links";
@@ -109,8 +109,18 @@ assert.equal(
 assert.equal(indianReason({ whatsapp: "918140123456" }), "Indian phone number (+91)");
 assert.equal(indianReason({ bio: "AC repair, starting ₹499" }), "prices in rupees (₹)");
 assert.equal(indianReason({ bio: "Electrician in Varanasi" }), "bio says India");
-assert.equal(indianReason({}, "Pune, India"), "market is Pune, India");
-assert.equal(indianReason({ businessPhone: "+1 917-555-0100", bio: "HVAC in Indianapolis, Indiana" }, "Indian Trail, NC"), null);
+assert.equal(indianReason({ businessPhone: "+1 917-555-0100", bio: "HVAC in Indianapolis, Indiana" }), null);
+// Target countries: before the AI only hard evidence rejects; after it the AI's country decides.
+assert.equal(countryReject({ businessPhone: "+211 929 000 000" }), "phone number outside US/CA/UK/AU/UAE");
+assert.equal(countryReject({ businessPhone: "+44 7904 123456" }), null);
+assert.equal(countryReject({ whatsapp: "6025550100" }), null); // bare local number: no verdict yet
+assert.equal(countryReject({}), null);
+assert.equal(countryReject({}, "BR"), "country BR, not US/CA/UK/AU/UAE");
+assert.equal(countryReject({}, "uk"), null);
+assert.equal(countryReject({}, "AE"), null);
+assert.equal(countryReject({}, ""), "country unknown");
+assert.equal(countryReject({ businessPhone: "+1 602-555-0100" }, ""), null);
+assert.equal(countryReject({ whatsapp: "971501234567" }, ""), null);
 
 console.log("social signals: all checks passed");
 process.exit(0);

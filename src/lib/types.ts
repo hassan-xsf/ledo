@@ -241,6 +241,8 @@ export interface SocialAiVerdict {
   isSeller: boolean;
   niche: string;
   market: string;
+  /** ISO 3166 alpha-2; missing on verdicts from before 2026-11-28. */
+  country?: string;
   language: string;
   products: { name: string; price?: string }[];
   nicheMatch: boolean;

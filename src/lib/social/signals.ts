@@ -145,13 +145,43 @@ export function chooseChannel(lead: {
 const INDIA_PLACE =
   /\bindia\b|\bbharat\b|\b(bihar|uttar pradesh|maharashtra|gujarat|rajasthan|kerala|tamil ?nadu|karnataka|telangana|andhra pradesh|west bengal|chhattisgarh|jharkhand|odisha|haryana|himachal|madhya pradesh|new delhi|delhi ncr|mumbai|bengaluru|bangalore|kolkata|chennai|ahmedabad|varanasi|noida|gurgaon|gurugram)\b/i;
 
-/** Why this account looks Indian (phone, ₹ prices, place names, the AI's market), or null. */
-export function indianReason(lead: { businessPhone?: string | null; whatsapp?: string | null; bio?: string | null; displayName?: string | null }, market?: string | null): string | null {
+type CountryHints = { businessPhone?: string | null; whatsapp?: string | null; bio?: string | null; displayName?: string | null };
+
+/** Why this account looks Indian (phone, ₹ prices, place names), or null. */
+export function indianReason(lead: CountryHints): string | null {
   const phone = [lead.businessPhone, lead.whatsapp].map((p) => (p ?? "").replace(/\D/g, "")).find((d) => /^91\d{10}$/.test(d));
   if (phone) return "Indian phone number (+91)";
   const text = `${lead.displayName ?? ""} ${lead.bio ?? ""}`;
   if (/₹|\binr\b/i.test(text)) return "prices in rupees (₹)";
   if (INDIA_PLACE.test(text)) return "bio says India";
-  if (market && INDIA_PLACE.test(market)) return `market is ${market}`;
   return null;
+}
+
+/** Hassan: only countries that can afford a website. ISO 3166 alpha-2. */
+export const TARGET_COUNTRIES = ["US", "CA", "GB", "AU", "AE"];
+// shortcut: +1 also covers the Caribbean; fine while sources search US/CA, add an area-code check if they show up.
+const TARGET_DIAL = /^(1|44|61|971)/;
+
+/** true = phone is from a target country, false = from elsewhere, null = no number with a country code. */
+export function phoneInTarget(lead: CountryHints): boolean | null {
+  const phone = lead.businessPhone?.trim().startsWith("+") ? lead.businessPhone.replace(/\D/g, "") : "";
+  // A bare 10-digit WhatsApp number from a bio may have no country code, so it says nothing.
+  const wa = (lead.whatsapp ?? "").replace(/\D/g, "");
+  const d = phone || (wa.length >= 11 ? wa : "");
+  return d ? TARGET_DIAL.test(d) : null;
+}
+
+/**
+ * Why this account is outside the target countries, or null. Without `aiCountry` (before the AI pass) only hard
+ * evidence rejects; with it, the AI's country decides and an unknown country passes only on a target phone number.
+ */
+export function countryReject(lead: CountryHints, aiCountry?: string): string | null {
+  const indian = indianReason(lead);
+  if (indian) return `India (${indian})`;
+  const phone = phoneInTarget(lead);
+  if (phone === false) return "phone number outside US/CA/UK/AU/UAE";
+  if (aiCountry === undefined) return null;
+  const c = aiCountry.trim().toUpperCase().replace(/^UK$/, "GB");
+  if (c) return TARGET_COUNTRIES.includes(c) ? null : `country ${c}, not US/CA/UK/AU/UAE`;
+  return phone ? null : "country unknown";
 }
