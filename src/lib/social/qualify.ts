@@ -6,7 +6,7 @@ import { getSettings, nicheNames, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialAiVerdict } from "@/lib/types";
 import { aiAvailable, askJson } from "@/providers/ai";
 import { claimSocial, insertSeeds, recordSocialFailure, transitionSocial } from "./leads";
-import { isAdvertiser, painScore, painSignals, sortedPosts } from "./signals";
+import { indianReason, isAdvertiser, painScore, painSignals, sortedPosts } from "./signals";
 
 /**
  * social-qualify. Keep: sells products, no real website, posted recently,
@@ -30,6 +30,8 @@ type Cfg = Settings["social"];
 /** Rule checks that need no AI. Returns the reason to reject, or null. */
 export function ruleReject(lead: SocialLead, cfg: Cfg, pain: number | null, now = Date.now()): string | null {
   if (lead.isPrivate) return "private account";
+  const indian = indianReason(lead);
+  if (indian) return `India (${indian})`;
   if (!lead.bio && lead.posts.length === 0) return "no public bio or posts";
   if (lead.followers !== null && lead.followers < cfg.minFollowers && !isAdvertiser(lead)) return `only ${lead.followers} followers`;
   if (lead.followers !== null && lead.followers > cfg.maxFollowers) return `${lead.followers} followers (too big)`;
@@ -73,6 +75,8 @@ export async function runSocialQualifyJob(opts: JobOptions = {}): Promise<JobRes
         ? null
         : !verdict.isSeller
           ? `AI: not a seller (${verdict.reason})`
+          : indianReason(lead, verdict.market)
+            ? `India (${indianReason(lead, verdict.market)})`
           : verdict.confidence < cfg.minAiConfidence
             ? `AI unsure (${verdict.confidence.toFixed(2)}): ${verdict.reason}`
             : !verdict.nicheMatch

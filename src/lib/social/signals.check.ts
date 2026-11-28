@@ -1,7 +1,7 @@
 import "@/lib/load-env";
 import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { classifyLinks, extractWhatsapp, normalizePhone, painScore, painSignals, chooseChannel, linkTypeOf } from "./signals";
+import { classifyLinks, extractWhatsapp, indianReason, normalizePhone, painScore, painSignals, chooseChannel, linkTypeOf } from "./signals";
 import { normalizeHandle } from "./leads";
 import { parseSearchResult, postOwner } from "./discover";
 import { deepLink } from "./links";
@@ -105,6 +105,12 @@ assert.equal(
   const msg = composeDraft("Loved the patio project:", { demoUrl: "https://x-demo.kyne.dev" }, { sender: { name: "Hassan", company: "Kyne.dev", email: "", whatsapp: "", website: "", phone: "" } });
   assert.match(msg, /^Hey!\n\nLoved the patio project:\nhttps:\/\/x-demo\.kyne\.dev\n\nIt's already live.*your website\?\n\nHassan, Kyne\.dev$/s);
 }
+
+assert.equal(indianReason({ whatsapp: "918140123456" }), "Indian phone number (+91)");
+assert.equal(indianReason({ bio: "AC repair, starting ₹499" }), "prices in rupees (₹)");
+assert.equal(indianReason({ bio: "Electrician in Varanasi" }), "bio says India");
+assert.equal(indianReason({}, "Pune, India"), "market is Pune, India");
+assert.equal(indianReason({ businessPhone: "+1 917-555-0100", bio: "HVAC in Indianapolis, Indiana" }, "Indian Trail, NC"), null);
 
 console.log("social signals: all checks passed");
 process.exit(0);

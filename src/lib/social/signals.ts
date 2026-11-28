@@ -140,3 +140,18 @@ export function chooseChannel(lead: {
   if (lead.platform === "instagram") return "instagram";
   return lead.businessEmail ? "email" : "instagram";
 }
+
+// Hassan: Indian businesses don't pay. "\bindia\b" leaves Indiana / Indian Trail (US) alone.
+const INDIA_PLACE =
+  /\bindia\b|\bbharat\b|\b(bihar|uttar pradesh|maharashtra|gujarat|rajasthan|kerala|tamil ?nadu|karnataka|telangana|andhra pradesh|west bengal|chhattisgarh|jharkhand|odisha|haryana|himachal|madhya pradesh|new delhi|delhi ncr|mumbai|bengaluru|bangalore|kolkata|chennai|ahmedabad|varanasi|noida|gurgaon|gurugram)\b/i;
+
+/** Why this account looks Indian (phone, ₹ prices, place names, the AI's market), or null. */
+export function indianReason(lead: { businessPhone?: string | null; whatsapp?: string | null; bio?: string | null; displayName?: string | null }, market?: string | null): string | null {
+  const phone = [lead.businessPhone, lead.whatsapp].map((p) => (p ?? "").replace(/\D/g, "")).find((d) => /^91\d{10}$/.test(d));
+  if (phone) return "Indian phone number (+91)";
+  const text = `${lead.displayName ?? ""} ${lead.bio ?? ""}`;
+  if (/₹|\binr\b/i.test(text)) return "prices in rupees (₹)";
+  if (INDIA_PLACE.test(text)) return "bio says India";
+  if (market && INDIA_PLACE.test(market)) return `market is ${market}`;
+  return null;
+}
