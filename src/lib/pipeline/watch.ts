@@ -1,7 +1,7 @@
 import { and, count, eq, gte, isNull, like, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { jobRuns, leadEvents, leads, outreachMessages } from "@/db/schema";
-import { localHour } from "@/lib/outreach/timezone";
+import { isSunday, localHour } from "@/lib/outreach/timezone";
 import { getSettings } from "@/lib/settings";
 import type { JobResult } from "@/lib/types";
 import { notify } from "@/providers/hnotis";
@@ -40,7 +40,7 @@ export async function runWatchJob(): Promise<JobResult> {
   const messages: string[] = [];
 
   const { limits } = await getSettings();
-  const autoSend = limits.autoForm || limits.autoEmail;
+  const autoSend = (limits.autoForm || limits.autoEmail) && !isSunday(now, CHICAGO); // nothing goes out on Sunday
   const startHour = (limits.sendWindowStartHour - EASTERN_AHEAD + 24) % 24;
   const summaryHour = (limits.sendWindowEndHour + PACIFIC_BEHIND) % 24;
 
@@ -52,7 +52,7 @@ export async function runWatchJob(): Promise<JobResult> {
     messages.push(`${START_SENT}: ${text}`);
   }
 
-  if ((limits.autoForm || limits.autoEmail) && hour >= BUSY_HOURS[0] && hour < BUSY_HOURS[1]) {
+  if (autoSend && hour >= BUSY_HOURS[0] && hour < BUSY_HOURS[1]) {
     const [due] = await db
       .select({ n: count() })
       .from(leads)

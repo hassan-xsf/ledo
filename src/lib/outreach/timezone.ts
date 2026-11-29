@@ -35,10 +35,17 @@ export function localHour(now: Date, timeZone?: string | null): number {
   return Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone }).format(now));
 }
 
+/** True if it is Sunday in `timeZone` (the machine's own clock when none is given). */
+export function isSunday(now: Date, timeZone?: string | null): boolean {
+  if (!timeZone) return now.getDay() === 0;
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone }).format(now) === "Sun";
+}
+
 type SendWindow = { sendWindowStartHour: number; sendWindowEndHour: number };
 
-/** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's). Supports windows that wrap midnight. */
+/** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's), never on Sunday. Supports windows that wrap midnight. */
 export function inSendWindow(now: Date, limits: SendWindow, timeZone?: string | null): boolean {
+  if (isSunday(now, timeZone)) return false; // Hassan: nothing goes out on Sunday.
   const h = localHour(now, timeZone);
   const { sendWindowStartHour: start, sendWindowEndHour: end } = limits;
   if (start === end) return true;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { leadTimeZone, localHour } from "./timezone";
+import { inSendWindow, isSunday, leadTimeZone, localHour } from "./timezone";
 
 assert.equal(leadTimeZone("8360 La Salle Blvd Local A, Detroit, MI 48206"), "America/New_York");
 assert.equal(leadTimeZone("1059 Water St, Tampa, FL 33602, USA"), "America/New_York");
@@ -14,3 +14,11 @@ assert.equal(localHour(t, "America/Chicago"), 9);
 assert.equal(localHour(t, "America/Los_Angeles"), 7);
 assert.equal(localHour(t, "Europe/London"), 15);
 console.log("timezone checks passed");
+// Sunday 2026-11-29 15:00 UTC: Sunday 10:00 in New York, blocked; Monday is open.
+const sun = new Date("2026-11-29T15:00:00Z");
+assert.equal(isSunday(sun, "America/New_York"), true);
+assert.equal(inSendWindow(sun, { sendWindowStartHour: 9, sendWindowEndHour: 17 }, "America/New_York"), false);
+assert.equal(inSendWindow(new Date("2026-11-30T15:00:00Z"), { sendWindowStartHour: 9, sendWindowEndHour: 17 }, "America/New_York"), true);
+// Monday 02:00 UTC is still Sunday evening in Los Angeles.
+assert.equal(isSunday(new Date("2026-11-30T02:00:00Z"), "America/Los_Angeles"), true);
+console.log("sunday checks passed");
