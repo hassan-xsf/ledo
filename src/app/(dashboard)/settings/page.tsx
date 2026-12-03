@@ -1,17 +1,17 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { AtSign, Ban, Boxes, CalendarClock, FileText, Gauge, KeyRound, Mail, MessageSquareText, Plug, Puzzle, Send, Sparkles, UserRound } from "lucide-react";
+import { AtSign, Ban, Boxes, Megaphone, CalendarClock, FileText, Gauge, KeyRound, Mail, MessageSquareText, Plug, Puzzle, Send, Sparkles, UserRound } from "lucide-react";
 import { formatNumber, humanize } from "@/components/format";
 import { ProviderChoicesForm, ProviderKeysForm, SchedulesForm } from "@/components/settings/provider-settings";
-import { AiSettingsForm, ExtensionForm, LimitsForm, NichesForm, SenderForm, SuppressionManager, TestEmailForm } from "@/components/settings/settings-forms";
+import { AiSettingsForm, ExtensionForm, LimitsForm, NichesForm, OfferForm, SenderForm, SuppressionManager, TestEmailForm } from "@/components/settings/settings-forms";
 import { SocialRulesForm, SocialTemplatesForm, SourceForm, SourceRowActions } from "@/components/settings/social-settings";
 import { TemplateEditor } from "@/components/settings/template-editor";
 import { Card, CardHeader } from "@/components/ui/card";
 import { LinkTabs, PageHeader } from "@/components/ui/misc";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { DryRunBadge, Pill } from "@/components/ui/status-pill";
-import { JOBS, effectiveSchedule } from "@/lib/pipeline/registry";
+import { DEMO_JOBS, JOBS, effectiveSchedule } from "@/lib/pipeline/registry";
 import { describeCron } from "@/lib/queries/cron";
 import { listSuppressions } from "@/lib/queries/outreach";
 import { listSocialSources } from "@/lib/queries/social";
@@ -23,6 +23,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Settings" };
 
 const SECTIONS = [
+  ["offer", "Offer"],
   ["sender", "Sender"],
   ["niches", "Niches"],
   ["ai", "AI"],
@@ -67,6 +68,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   const [settings, suppressionList] = await Promise.all([getSettings(), listSuppressions()]);
   const { sender } = settings;
+  const products = settings.offer.mode === "products";
+  /** Website-demo templates only apply in websites mode. */
+  const WEBSITE_ONLY = new Set(["email-template", "form-template", "follow-up-template"]);
   const appUrl = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
   const dryRun = process.env.OUTREACH_DRY_RUN !== "false";
   const aiStatus = process.env.AI_MOCK !== "false" ? "AI: mock" : process.env.AI_ENDPOINT ? "AI: TheFreeLLM" : `AI: ${process.env.AI_MODEL || "default"}`;
@@ -89,7 +93,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {tabs}
 
       <nav aria-label="Settings sections" className="-mt-1 mb-4 flex gap-1 overflow-x-auto">
-        {SECTIONS.map(([id, label]) => (
+        {SECTIONS.filter(([id]) => !products || !WEBSITE_ONLY.has(id)).map(([id, label]) => (
           <a key={id} href={`#${id}`} className="shrink-0 rounded-md px-2.5 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-fg">
             {label}
           </a>
@@ -97,6 +101,19 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       </nav>
 
       <div className="flex flex-col gap-4">
+        <Section
+          id="offer"
+          title="Offer"
+          icon={<Megaphone />}
+          description={
+            products
+              ? "What outreach sells. Products mode: no demo sites are built, and the website templates and build settings are hidden. Switch to websites to bring them back."
+              : "What outreach sells. Websites mode: a demo site is built for every lead and pitched with the templates below."
+          }
+        >
+          <OfferForm offer={settings.offer} />
+        </Section>
+
         <Section id="sender" title="Sender profile" icon={<UserRound />} description="Who the pitch comes from. Used in templates and to fill contact forms.">
           <SenderForm sender={sender} />
         </Section>
@@ -105,9 +122,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           id="niches"
           title="Niches"
           icon={<Boxes />}
-          description="What the website builder has themes for right now. Add a niche once Kyne Studio supports it; campaigns outside this list are skipped."
+          description={
+            products
+              ? "Who Ledo looks for. Campaigns and social qualification stick to this list."
+              : "What the website builder has themes for right now. Add a niche once Kyne Studio supports it; campaigns outside this list are skipped."
+          }
         >
-          <NichesForm niches={settings.niches} />
+          <NichesForm niches={settings.niches} products={products} />
         </Section>
 
         <Section id="extension" title="Chrome extension" icon={<Puzzle />} description="The team's side panel for recreating sites and copying messages (EXTENSION.md). Interns sign in with their TEAM_USERS login.">
@@ -118,7 +139,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           id="ai"
           title="AI"
           icon={<Sparkles />}
-          description="Personalised pitches and smarter contact-form handling. The templates below are the fallback."
+          description={products ? "The personal first line of social DMs, and smarter contact-form handling." : "Personalised pitches and smarter contact-form handling. The templates below are the fallback."}
           actions={
             <span
               className="rounded border border-border-strong bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-muted"
@@ -128,9 +149,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </span>
           }
         >
-          <AiSettingsForm ai={settings.ai} />
+          <AiSettingsForm ai={settings.ai} products={products} />
         </Section>
 
+        {products ? null : (
+          <>
         <Section id="email-template" title="Email template" icon={<Mail />} description="Sent when there is no usable contact form, or as the fallback after a form fails.">
           <TemplateEditor settingKey="emailTemplate" subject={settings.emailTemplate.subject} body={settings.emailTemplate.body} sample={sample} />
         </Section>
@@ -158,9 +181,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         >
           <TemplateEditor settingKey="followUpTemplate" subject={settings.followUpTemplate.subject} body={settings.followUpTemplate.body} sample={sample} />
         </Section>
+          </>
+        )}
 
         <Section id="limits" title="Limits" icon={<Gauge />} description="Pacing for each job. Lower numbers mean slower, safer runs.">
-          <LimitsForm limits={settings.limits} />
+          <LimitsForm limits={settings.limits} products={products} />
         </Section>
 
         <Section
@@ -271,12 +296,24 @@ async function SocialTab({ tabs, editId }: { tabs: ReactNode; editId: number | n
         </Section>
 
         <Section id="rules" title="Qualification and pace" icon={<Gauge />} description="Rules run first (free), then the AI pass. The first failed check is stored as the reject reason.">
-          <SocialRulesForm social={settings.social} />
+          <SocialRulesForm social={settings.social} products={settings.offer.mode === "products"} />
         </Section>
 
-        <Section id="messages" title="Messages" icon={<MessageSquareText />} description="Drafts per channel. The intern can edit before sending; Ledo stores what was actually sent.">
-          <SocialTemplatesForm templates={settings.socialTemplates} />
-        </Section>
+        {settings.offer.mode === "products" ? (
+          <Section id="messages" title="Messages" icon={<MessageSquareText />} description="Products mode: DMs are pitch A or B with an AI first line, Facebook leads get the comment.">
+            <p className="text-[13px] text-muted">
+              Edit the pitches in{" "}
+              <Link href="/settings#offer" className="text-fg underline">
+                General → Offer
+              </Link>
+              . The website-demo drafts come back when the offer is switched to websites.
+            </p>
+          </Section>
+        ) : (
+          <Section id="messages" title="Messages" icon={<MessageSquareText />} description="Drafts per channel. The intern can edit before sending; Ledo stores what was actually sent.">
+            <SocialTemplatesForm templates={settings.socialTemplates} />
+          </Section>
+        )}
       </div>
     </>
   );
@@ -345,8 +382,8 @@ async function ProvidersTab({ tabs }: { tabs: ReactNode }) {
 }
 
 async function SchedulesTab({ tabs }: { tabs: ReactNode }) {
-  const [schedules, enabled] = await Promise.all([getSetting("schedules"), getSetting("jobsEnabled")]);
-  const rows = JOB_NAMES.map((name) => {
+  const [schedules, enabled, offer] = await Promise.all([getSetting("schedules"), getSetting("jobsEnabled"), getSetting("offer")]);
+  const rows = JOB_NAMES.filter((name) => offer.mode === "websites" || !DEMO_JOBS.includes(name)).map((name) => {
     const schedule = effectiveSchedule(name, schedules);
     return {
       name,

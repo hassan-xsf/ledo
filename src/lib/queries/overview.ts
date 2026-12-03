@@ -29,7 +29,7 @@ const int = (expr: ReturnType<typeof sql>) => sql<number>`(${expr})::int`.mapWit
  * "Reached" counts use the milestone timestamps (and terminal statuses) so a
  * lead that later failed or was paused still counts for the stages it passed.
  */
-export async function getFunnel(): Promise<{ stages: FunnelStage[]; byStatus: Partial<Record<LeadStatus, number>>; total: number }> {
+export async function getFunnel(products = false): Promise<{ stages: FunnelStage[]; byStatus: Partial<Record<LeadStatus, number>>; total: number }> {
   const [row] = await db
     .select({
       total: int(sql`count(*)`),
@@ -64,8 +64,9 @@ export async function getFunnel(): Promise<{ stages: FunnelStage[]; byStatus: Pa
   const stages: FunnelStage[] = [
     { key: "discovered", label: "Discovered", reached: row?.total ?? 0, current: cur("discovered") },
     { key: "qualified", label: "Qualified", reached: row?.qualified ?? 0, current: cur("qualified") },
-    { key: "building", label: "Building", reached: row?.building ?? 0, current: cur("building") },
-    { key: "demo_ready", label: "Demo ready", reached: row?.demoReady ?? 0, current: cur("demo_ready") },
+    // Products mode builds nothing: no Building stage, and "ready" means ready to pitch.
+    ...(products ? [] : [{ key: "building", label: "Building", reached: row?.building ?? 0, current: cur("building") }]),
+    { key: "demo_ready", label: products ? "Ready to send" : "Demo ready", reached: row?.demoReady ?? 0, current: cur("demo_ready") },
     { key: "contacted", label: "Contacted", reached: row?.contacted ?? 0, current: cur("contacted") },
     { key: "replied", label: "Replied / won", reached: row?.replied ?? 0, current: cur("replied", "won") },
   ];

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
 import { env } from "@/lib/env";
 import { claimLeads, isSuppressed, logEvent, MAX_ATTEMPTS, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
+import { OFFER_URL } from "@/lib/offer";
 import { getSettings, type Settings } from "@/lib/settings";
 import type { ContactMethod, JobOptions, JobResult, LeadStatus } from "@/lib/types";
 import { addressOf, mailboxes, sendEmail } from "./email";
@@ -212,7 +213,8 @@ async function contactLead(lead: Lead, settings: Settings, manual: boolean): Pro
     await transitionLead(lead, "suppressed", { stage: "outreach", message: "On the suppression list; not contacted" });
     return "skipped";
   }
-  if (!lead.demoUrl) {
+  // Websites mode: a lead readied in products mode has no demo of its own, so it goes back to be built.
+  if (!lead.demoUrl || (settings.offer.mode === "websites" && lead.demoUrl === OFFER_URL)) {
     await transitionLead(lead, "qualified", { stage: "outreach", message: "No demo URL; sent back to be rebuilt" });
     return "skipped";
   }
@@ -604,5 +606,5 @@ async function tryEmail(lead: Lead, draft: Draft, settings: Settings, via?: Emai
 
 /** Timeline data saying who wrote the copy, and why the AI draft was dropped if it was. */
 function copyDetail(draft: Draft): Record<string, unknown> {
-  return { generatedBy: draft.generatedBy, aiFallbackReason: draft.fallbackReason };
+  return { generatedBy: draft.generatedBy, aiFallbackReason: draft.fallbackReason, variant: draft.variant };
 }

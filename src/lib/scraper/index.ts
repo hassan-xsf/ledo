@@ -1,5 +1,6 @@
 import type { Lead } from "@/db/schema";
 import { claimLeads, isSuppressed, recordFailure, transitionLead } from "@/lib/pipeline/leads";
+import { syncOfferMode } from "@/lib/pipeline/offer-mode";
 import { aiAvailable } from "@/providers/ai";
 import { getSetting } from "@/lib/settings";
 import type { JobOptions, JobResult } from "@/lib/types";
@@ -105,10 +106,12 @@ async function scrapeLead(lead: Lead, useAi: boolean, useEmail: boolean) {
 
 /** Phase 1b: crawl discovered leads' websites and qualify them. */
 export async function runScrapeJob(opts: JobOptions = {}): Promise<JobResult> {
-  const [limits, ai] = await Promise.all([getSetting("limits"), getSetting("ai")]);
+  const [limits, ai, offer] = await Promise.all([getSetting("limits"), getSetting("ai"), getSetting("offer")]);
   const useAi = ai.assistForms && aiAvailable();
   const batch = await claimLeads("discovered", opts.limit ?? limits.scrapeBatch, opts.leadId);
-  if (batch.length === 0) return { processed: 0, succeeded: 0, failed: 0, message: "No leads waiting to be scraped" };
+  // Products mode has no build step: qualified leads (this run's and any left over) are ready to pitch.
+  const sync = async () => (offer.mode === "products" ? syncOfferMode("products") : 0);
+  if (batch.length === 0) return { processed: 0, succeeded: 0, failed: 0, message: `No leads waiting to be scraped${(await sync()) ? "; leftover qualified leads moved to ready" : ""}` };
 
   let succeeded = 0;
   let failed = 0;
@@ -128,6 +131,7 @@ export async function runScrapeJob(opts: JobOptions = {}): Promise<JobResult> {
     }
   });
 
+  await sync();
   const message = [`Scraped ${succeeded}/${batch.length} lead(s)`, ...outcomes].join("; ");
   return { processed: batch.length, succeeded, failed, message };
 }

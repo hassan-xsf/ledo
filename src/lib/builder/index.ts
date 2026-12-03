@@ -2,7 +2,8 @@ import { count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, type Lead } from "@/db/schema";
 import { claimLeads, isSuppressed, logEvent, recordFailure, releaseLead, transitionLead } from "@/lib/pipeline/leads";
-import { getSetting } from "@/lib/settings";
+import { syncOfferMode } from "@/lib/pipeline/offer-mode";
+import { getSettings } from "@/lib/settings";
 import type { JobOptions, JobResult } from "@/lib/types";
 import {
   builderConfigured,
@@ -33,9 +34,10 @@ export const HANDOFF_BACKLOG = 50;
 
 /** Phase 2: send qualified leads to the website builder. */
 export async function runBuildJob(opts: JobOptions = {}): Promise<JobResult> {
+  const { limits, offer } = await getSettings();
+  if (offer.mode === "products") return empty(`Products mode: no demos to build (${await syncOfferMode("products")} lead(s) moved to ready)`);
   if (!builderConfigured()) return empty("Builder not configured (set BUILDER_API_URL or BUILDER_MOCK=true)");
 
-  const limits = await getSetting("limits");
   const batch = await claimLeads("qualified", opts.limit ?? limits.buildBatch, opts.leadId);
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
   // Just in time: no builder quota on demos nobody will get to send for weeks.
@@ -119,6 +121,7 @@ async function buildLead(lead: Lead) {
 
 /** Phase 2: check pending builds for their demo URL. */
 export async function runBuildPollJob(opts: JobOptions = {}): Promise<JobResult> {
+  if ((await getSettings()).offer.mode === "products") return empty("Products mode: no demos to build");
   const canPoll = statusPollingConfigured();
   const batch = await claimLeads("building", opts.limit ?? POLL_BATCH, opts.leadId);
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };

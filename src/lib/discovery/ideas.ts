@@ -19,7 +19,8 @@ const ideasSchema = z.object({
 export const AUTO_CAMPAIGN_LEADS_PER_RUN = 100;
 
 export async function suggestCampaigns(count: number): Promise<{ created: number; message: string }> {
-  const allowed = nicheNames(await getSetting("niches"), "website");
+  const [niches, offer] = await Promise.all([getSetting("niches"), getSetting("offer")]);
+  const allowed = nicheNames(niches, "website");
   const isAllowed = (n: string) => allowed.includes(n.trim().toLowerCase());
   const existing = await db.select({ niche: campaigns.niche, location: campaigns.location }).from(campaigns);
   const perNiche = await db
@@ -35,7 +36,9 @@ export async function suggestCampaigns(count: number): Promise<{ created: number
   const ideas = await askJson({
     task: "suggest_campaigns",
     system: [
-      "You plan lead searches for a web studio that sends small local businesses a free redesigned demo of their existing website.",
+      offer.mode === "products"
+        ? "You plan lead searches for a studio selling small owner-run service businesses two tools: fast quote replies with follow-ups, and posting finished jobs to their website and Instagram from WhatsApp. Busy trades that quote a lot of jobs are the best fit."
+        : "You plan lead searches for a web studio that sends small local businesses a free redesigned demo of their existing website.",
       "Each search is a Google Maps query: a niche (type of local business) and a city.",
       `Only use these niches, spelled exactly like this: ${allowed.join(", ")}.`,
       "Pick mid-sized and large US cities and suburbs with many small owner-run businesses in these niches. Spread across niches and cities; favour niches that performed well.",

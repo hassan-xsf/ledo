@@ -28,10 +28,10 @@ export const TONE_CLASSES: Record<Tone, { pill: string; dot: string; text: strin
 
 export const LEAD_STATUS_META: Record<LeadStatus, { label: string; tone: Tone; hint: string }> = {
   discovered: { label: "Discovered", tone: "neutral", hint: "Found by discovery, waiting to be scraped" },
-  qualified: { label: "Qualified", tone: "sky", hint: "Has an email or contact form, waiting for a demo build" },
+  qualified: { label: "Qualified", tone: "sky", hint: "Has an email or contact form; websites mode: waiting for a demo build" },
   disqualified: { label: "Disqualified", tone: "neutral", hint: "No email and no usable contact form" },
-  building: { label: "Building", tone: "amber", hint: "Demo site requested from the builder" },
-  demo_ready: { label: "Demo ready", tone: "teal", hint: "Demo is live, waiting for outreach" },
+  building: { label: "Building", tone: "amber", hint: "Websites mode: demo site requested from the builder" },
+  demo_ready: { label: "Ready to send", tone: "teal", hint: "Waiting for outreach (products mode: the pitch; websites mode: the demo is live)" },
   handoff: { label: "Needs a person", tone: "amber", hint: "The bot can't send the contact form (captcha or failures); finish it in the extension's Forms tab" },
   contacted: { label: "Contacted", tone: "indigo", hint: "Pitch sent by form or email" },
   replied: { label: "Replied", tone: "violet", hint: "The business replied" },

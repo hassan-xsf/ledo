@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { jobRuns, type JobRun } from "@/db/schema";
-import { JOBS, effectiveSchedule } from "@/lib/pipeline/registry";
+import { DEMO_JOBS, JOBS, effectiveSchedule } from "@/lib/pipeline/registry";
 import { getSetting } from "@/lib/settings";
 import { JOB_NAMES, JOB_STATUSES, type JobName, type JobStatus } from "@/lib/types";
 import { describeCron, nextCronRun } from "./cron";
@@ -46,12 +46,13 @@ export async function getJobHealth(): Promise<JobHealth[]> {
     getSetting("jobsEnabled"),
     getSetting("schedules"),
   ]);
+  const { mode } = await getSetting("offer");
 
   const latestBy = new Map(latest.map((r) => [r.job, r]));
   const statsBy = new Map(stats.map((r) => [r.job, r]));
   const okBy = new Map(lastOk.map((r) => [r.job, r.at]));
 
-  return JOB_NAMES.map((name) => {
+  return JOB_NAMES.filter((name) => mode === "websites" || !DEMO_JOBS.includes(name)).map((name) => {
     const def = JOBS[name];
     const s = statsBy.get(name);
     const schedule = effectiveSchedule(name, schedules);

@@ -12,6 +12,7 @@ import {
   saveExtension,
   saveLimits,
   saveNiches,
+  saveOffer,
   saveSenderSettings,
   sendTestEmailAction,
 } from "@/app/actions/settings";
@@ -46,8 +47,12 @@ export function SenderForm({ sender }: { sender: Settings["sender"] }) {
   );
 }
 
-export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
-  const num = (name: keyof Settings["limits"], label: string, hint: string, max = 500) => (
+export function LimitsForm({ limits, products = false }: { limits: Settings["limits"]; products?: boolean }) {
+  // Products mode builds nothing: the build fields keep their saved value, hidden.
+  const num = (name: keyof Settings["limits"], label: string, hint: string, max = 500) =>
+    products && (name === "buildBatch" || name === "minSiteScore") ? (
+      <input key={name} type="hidden" name={name} value={Number(limits[name])} />
+    ) : (
     <Field label={label} htmlFor={`limits-${name}`} hint={hint}>
       <Input id={`limits-${name}`} name={name} type="number" min={0} max={max} required defaultValue={Number(limits[name])} className="num" />
     </Field>
@@ -74,7 +79,7 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
       </label>
       <label className="flex items-center gap-2 text-[13px]">
         <Checkbox name="useEmail" defaultChecked={limits.useEmail} />
-        Use email at all (off = forms only: email-only leads are skipped before a demo is built, and nothing is emailed)
+        Use email at all (off = forms only: email-only leads are never contacted, and nothing is emailed)
       </label>
       <label className="flex items-center gap-2 text-[13px]">
         <Checkbox name="autoEmail" defaultChecked={limits.autoEmail} />
@@ -90,7 +95,7 @@ export function LimitsForm({ limits }: { limits: Settings["limits"] }) {
   );
 }
 
-export function NichesForm({ niches }: { niches: Settings["niches"] }) {
+export function NichesForm({ niches, products = false }: { niches: Settings["niches"]; products?: boolean }) {
   const [rows, setRows] = useState<Niche[]>(niches.list);
   const patch = (i: number, p: Partial<Niche>) => setRows((r) => r.map((row, j) => (j === i ? { ...row, ...p } : row)));
   return (
@@ -100,7 +105,7 @@ export function NichesForm({ niches }: { niches: Settings["niches"] }) {
         <thead>
           <tr>
             <th>Niche</th>
-            <th>Builder theme</th>
+            {products ? null : <th>Builder theme</th>}
             <th className="text-center">Website leads</th>
             <th className="text-center">Social leads</th>
             <th />
@@ -112,15 +117,17 @@ export function NichesForm({ niches }: { niches: Settings["niches"] }) {
               <td>
                 <Input aria-label="Niche" value={row.name} onChange={(e) => patch(i, { name: e.target.value })} placeholder="e.g. clothing" required />
               </td>
-              <td>
-                <Select aria-label="Builder theme" value={row.theme} onChange={(e) => patch(i, { theme: e.target.value as BuilderTheme })}>
-                  {BUILDER_THEMES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </Select>
-              </td>
+              {products ? null : (
+                <td>
+                  <Select aria-label="Builder theme" value={row.theme} onChange={(e) => patch(i, { theme: e.target.value as BuilderTheme })}>
+                    {BUILDER_THEMES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </Select>
+                </td>
+              )}
               <td className="text-center">
                 <Checkbox aria-label="Website leads" checked={row.website} onChange={(e) => patch(i, { website: e.target.checked })} />
               </td>
@@ -175,7 +182,45 @@ export function ExtensionForm({ extension }: { extension: Settings["extension"] 
   );
 }
 
-export function AiSettingsForm({ ai }: { ai: Settings["ai"] }) {
+export function OfferForm({ offer }: { offer: Settings["offer"] }) {
+  const areas: { name: "pitchA" | "pitchB" | "comment" | "followUp"; label: string; hint: string }[] = [
+    { name: "pitchA", label: "Pitch A (story)", hint: "Leads with an even id. Forms and email get it as is; Instagram and WhatsApp DMs get an AI first line about their posts in place of the greeting." },
+    { name: "pitchB", label: "Pitch B (list)", hint: "Leads with an odd id." },
+    { name: "comment", label: "Facebook comment", hint: "Public comment on a Facebook lead's latest post. {{hook}} = the AI's line about their post (\"Great work on your recent jobs!\" without AI)." },
+    { name: "followUp", label: "Social follow-up", hint: "The one follow-up DM." },
+  ];
+  return (
+    <ActionForm action={saveOffer} className="flex flex-col gap-4">
+      <Field label="Mode" htmlFor="offer-mode" hint="Products: no demo is built, every lead gets pitch A or B. Websites: the old flow, a demo site per lead and the templates below.">
+        <Select id="offer-mode" name="mode" defaultValue={offer.mode}>
+          <option value="products">Products: pitch quotes.kyne.dev + posts.kyne.dev</option>
+          <option value="websites">Websites: build and pitch a demo site</option>
+        </Select>
+      </Field>
+      <Field label="Subject" htmlFor="offer-subject" hint="Contact forms and email.">
+        <Input id="offer-subject" name="subject" maxLength={300} defaultValue={offer.subject} required />
+      </Field>
+      <p className="text-xs text-subtle">
+        Placeholders: {"{{firstName}}"} (&quot;there&quot; if unknown), {"{{niche}}"} (e.g. HVAC), {"{{reply}}"} (&quot;reply here&quot; on DMs and email, kyne.dev/contact on forms), {"{{businessName}}"}, {"{{senderName}}"}.
+      </p>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {areas.map((a) => (
+          <Field key={a.name} label={a.label} htmlFor={`offer-${a.name}`} hint={a.hint}>
+            <Textarea id={`offer-${a.name}`} name={a.name} maxLength={4000} defaultValue={offer[a.name]} className="min-h-48 font-mono text-xs" required />
+          </Field>
+        ))}
+      </div>
+      <div>
+        <SubmitButton pendingLabel="Saving…">
+          <Save />
+          Save offer
+        </SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+export function AiSettingsForm({ ai, products = false }: { ai: Settings["ai"]; products?: boolean }) {
   return (
     <ActionForm action={saveAiSettings} className="flex flex-col gap-4">
       <div className="flex flex-col gap-2.5">
@@ -183,7 +228,11 @@ export function AiSettingsForm({ ai }: { ai: Settings["ai"] }) {
           <Checkbox name="personalizeMessages" defaultChecked={ai.personalizeMessages} className="mt-0.5" />
           <span>
             Write personalised messages with AI
-            <span className="block text-xs text-subtle">The email and form templates below are used as the fallback.</span>
+            <span className="block text-xs text-subtle">
+              {products
+                ? "Products mode: writes the first line of each Instagram / WhatsApp DM and Facebook comment. Contact forms always get the fixed pitch."
+                : "The email and form templates below are used as the fallback."}
+            </span>
           </span>
         </label>
         <label className="flex items-start gap-2 text-[13px]">

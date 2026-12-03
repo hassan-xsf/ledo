@@ -14,12 +14,12 @@ const STAGES: { job: JobName; label: string; input: LeadStatus; icon: typeof Sen
 ];
 
 /** "Run <stage> now" buttons; the one matching the lead's status is primary. */
-export function LeadRunButtons({ leadId, status }: { leadId: number; status: LeadStatus }) {
+export function LeadRunButtons({ leadId, status, products = false }: { leadId: number; status: LeadStatus; products?: boolean }) {
   return (
     <ActionForm action={runLeadJob} className="flex flex-col gap-2" messageClassName="max-w-xl">
       <input type="hidden" name="leadId" value={leadId} />
       <div className="flex flex-wrap gap-2">
-        {STAGES.map(({ job, label, input, icon: Icon }) => (
+        {STAGES.filter((s) => !products || (s.job !== "build" && s.job !== "build-poll")).map(({ job, label, input, icon: Icon }) => (
           <SubmitButton
             key={job}
             name="job"

@@ -215,7 +215,7 @@ export function BrandingPanel({ branding }: { branding: Branding | null }) {
   const socials = Object.entries(branding.socials ?? {});
   return (
     <Card>
-      <CardHeader title="Branding" description="Lifted from the lead's site and sent to the builder" />
+      <CardHeader title="Branding" description="Lifted from the lead's site" />
       <div className="flex flex-col gap-4 px-4 py-4">
         <div className="flex items-start gap-3">
           <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-[repeating-conic-gradient(rgb(var(--surface-3))_0_25%,rgb(var(--surface-2))_0_50%)] bg-[length:12px_12px]">

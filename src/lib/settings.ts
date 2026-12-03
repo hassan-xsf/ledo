@@ -13,6 +13,39 @@ export { BUILDER_THEMES, type BuilderTheme, type Niche } from "@/lib/types";
  * city, senderName, senderCompany, senderEmail, senderWhatsapp, unsubscribeUrl.
  */
 export const DEFAULT_SETTINGS = {
+  /**
+   * What outreach sells. "products": our tools (quotes.kyne.dev + posts.kyne.dev), no demo is built and each lead gets
+   * pitch A or B (src/lib/offer.ts). "websites": the old flow, a demo site built per lead and the templates below.
+   * Placeholders: {{firstName}} ("there" if unknown), {{niche}}, {{reply}} (per channel), {{businessName}}, {{senderName}}.
+   */
+  offer: {
+    mode: "products" as "products" | "websites",
+    /** Subject for contact forms and email. */
+    subject: "{{businessName}}, quote replies and job posts",
+    pitchA: `Hi {{firstName}}, I've contacted a lot of {{niche}} companies through their website forms, and most replies came days later or never. Every slow reply is a customer who books someone else. So I built a tool that sends the quote in minutes and follows up until they answer. Here's a demo: https://quotes.kyne.dev
+
+Another thing I noticed is most service companies haven't added a new job to their website or Instagram in months, and it costs them trust and people forget about them. So I built a second tool that posts every finished job for you, straight from WhatsApp in a couple of seconds: https://posts.kyne.dev
+
+If either one looks useful, or you want something custom, just {{reply}}.
+{{senderName}}`,
+    pitchB: `Hi {{firstName}}, two things I keep seeing with {{niche}} companies:
+
+1. Quote requests get answered late or never. I built a tool that answers and follows up for you: https://quotes.kyne.dev
+2. The website and Instagram stop showing new work. I built a tool that posts every finished job from WhatsApp: https://posts.kyne.dev
+
+If either looks useful, or you want something custom, just {{reply}}.
+{{senderName}}`,
+    /** Facebook leads: a short public comment on their latest post. {{hook}} = the AI's "Great work on ..." line. */
+    comment: `{{hook}} I built a tool that posts every finished job to your website and Instagram straight from WhatsApp: https://posts.kyne.dev Want the details?`,
+    /** The one social follow-up. */
+    followUp: `Hi again! Just checking you saw the two tools I sent:
+https://quotes.kyne.dev
+https://posts.kyne.dev
+
+Happy to answer anything, or build something custom.
+
+{{senderName}}`,
+  },
   sender: {
     name: "Hassan",
     company: "Kyne.dev",

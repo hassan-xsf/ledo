@@ -133,7 +133,7 @@ export default async function OutreachPage({ searchParams }: { searchParams: Pro
           <EmptyState
             icon={<Send />}
             title={counts.all === 0 && !filters.q && !filters.channel && !filters.dryRun ? "No outreach yet" : "No messages match these filters"}
-            description="Messages appear here once leads reach demo ready and the outreach job contacts them."
+            description="Messages appear here once leads are ready to send and the outreach job contacts them."
           />
         ) : (
           <>

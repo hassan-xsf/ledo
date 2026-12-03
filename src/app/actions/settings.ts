@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { suppressions } from "@/db/schema";
 import { sendTestEmail } from "@/lib/outreach";
+import { syncOfferMode } from "@/lib/pipeline/offer-mode";
 import { getSetting, saveSetting, BUILDER_THEMES } from "@/lib/settings";
 import { fail, ok, toFailure, zodMessage, type ActionResult } from "./result";
 
@@ -60,6 +61,30 @@ export async function saveTemplate(_prev: ActionResult | null, fd: FormData): Pr
     await saveSetting(key, key === "followUpTemplate" ? { ...(await getSetting(key)), subject, body } : { subject, body });
     revalidatePath("/settings");
     return ok(key === "emailTemplate" ? "Email template saved" : key === "formTemplate" ? "Form template saved" : "Follow-up template saved");
+  } catch (err) {
+    return toFailure(err);
+  }
+}
+
+const offerSchema = z.object({
+  mode: z.enum(["products", "websites"]),
+  subject: str(300).min(1, "Subject is required"),
+  pitchA: z.string().trim().min(1, "Pitch A is required").max(4000),
+  pitchB: z.string().trim().min(1, "Pitch B is required").max(4000),
+  comment: z.string().trim().min(1, "Comment is required").max(1000),
+  followUp: z.string().trim().min(1, "Follow-up is required").max(4000),
+});
+
+export async function saveOffer(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
+  const t = (k: string) => text(fd, k).replace(/\r\n/g, "\n");
+  const parsed = offerSchema.safeParse({ mode: t("mode"), subject: t("subject"), pitchA: t("pitchA"), pitchB: t("pitchB"), comment: t("comment"), followUp: t("followUp") });
+  if (!parsed.success) return fail(zodMessage(parsed.error));
+  try {
+    await saveSetting("offer", parsed.data);
+    const moved = await syncOfferMode(parsed.data.mode);
+    revalidatePath("/", "layout");
+    const what = parsed.data.mode === "products" ? "pitching our products" : "building and pitching demo websites";
+    return ok(`Saved: ${what}${moved ? ` (${moved} lead(s) moved)` : ""}`);
   } catch (err) {
     return toFailure(err);
   }

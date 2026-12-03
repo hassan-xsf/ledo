@@ -6,7 +6,8 @@ import { BUILDER_CALLBACK_PATH, nextFreeSlug, takenLeadSlugs, takenSocialSlugs }
 import { BUILD_TIMEOUT_MINUTES, BUILDER_DOWN } from "@/lib/builder";
 import { env } from "@/lib/env";
 import { slugify } from "@/lib/pipeline/leads";
-import { getSetting } from "@/lib/settings";
+import { syncOfferMode } from "@/lib/pipeline/offer-mode";
+import { getSettings } from "@/lib/settings";
 import type { JobOptions, JobResult } from "@/lib/types";
 import { claimSocial, logSocialEvent, profileUrl, recordSocialFailure, releaseSocial, transitionSocial } from "./leads";
 import { sortedPosts } from "./signals";
@@ -62,11 +63,12 @@ export function socialBuildRequest(lead: SocialLead, slug: string) {
 }
 
 export async function runSocialBuildJob(opts: JobOptions = {}): Promise<JobResult> {
+  const { social, offer } = await getSettings();
+  if (offer.mode === "products") return { processed: 0, succeeded: 0, failed: 0, message: `Products mode: no demos to build (${await syncOfferMode("products")} lead(s) moved to ready)` };
   if (!builderConfigured()) return { processed: 0, succeeded: 0, failed: 0, message: "Builder not configured (set BUILDER_API_URL or BUILDER_MOCK=true)" };
-  const { buildBatch } = await getSetting("social");
   const result: JobResult = { processed: 0, succeeded: 0, failed: 0 };
 
-  const batch = await claimSocial("qualified", opts.limit ?? buildBatch, opts.leadId);
+  const batch = await claimSocial("qualified", opts.limit ?? social.buildBatch, opts.leadId);
   for (const [i, lead] of batch.entries()) {
     result.processed++;
     try {

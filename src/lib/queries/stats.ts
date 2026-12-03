@@ -42,3 +42,18 @@ export function byDay(rows: Awaited<ReturnType<typeof workStats>>, who?: string)
   }
   return [...map.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
+
+/** Products-mode A/B: leads pitched (no demo slug, contacted) and replies, per variant (even id = A, see src/lib/offer.ts). */
+export async function pitchStats(): Promise<{ variant: "A" | "B"; kind: "website" | "social"; contacted: number; replied: number }[]> {
+  const rows = await db.execute<{ variant: "A" | "B"; kind: "website" | "social"; contacted: number; replied: number }>(sql`
+    select case when id % 2 = 0 then 'A' else 'B' end as variant, 'website' as kind,
+           count(*)::int as contacted, count(*) filter (where status in ('replied', 'won'))::int as replied
+      from leads where demo_slug is null and contacted_at is not null group by 1
+    union all
+    select case when id % 2 = 0 then 'A' else 'B' end, 'social',
+           count(*)::int, count(*) filter (where replied_at is not null)::int
+      from social_leads where demo_slug is null and contacted_at is not null group by 1
+    order by 1, 2
+  `);
+  return [...rows];
+}

@@ -29,8 +29,9 @@ function Delta({ now, before }: { now: number; before: number }) {
 }
 
 export default async function OverviewPage() {
+  const products = (await getSetting("offer")).mode === "products";
   const [funnel, today, perDay, activity, jobs, limits, sentToday] = await Promise.all([
-    getFunnel(),
+    getFunnel(products),
     getTodayStats(),
     getLeadsPerDay(14),
     getRecentActivity(15),
@@ -44,7 +45,7 @@ export default async function OverviewPage() {
     <>
       <PageHeader
         title="Overview"
-        description="Discovery to demo to pitch, at a glance. Counts for today are since 00:00 UTC."
+        description={`${products ? "Discovery to pitch (products mode)" : "Discovery to demo to pitch"}, at a glance. Counts for today are since 00:00 UTC.`}
         actions={
           <>
             <ButtonLink href="/campaigns" variant="secondary">
@@ -66,13 +67,23 @@ export default async function OverviewPage() {
           icon={<Users />}
           sub={<Delta now={today.newLeads} before={today.newLeadsYesterday} />}
         />
-        <StatCard
-          label="Demos built"
-          value={formatNumber(today.demosBuilt)}
-          icon={<Hammer />}
-          tone="teal"
-          sub={<Delta now={today.demosBuilt} before={today.demosBuiltYesterday} />}
-        />
+        {products ? (
+          <StatCard
+            label="Ready to send"
+            value={formatNumber(funnel.byStatus.demo_ready ?? 0)}
+            icon={<Megaphone />}
+            tone="teal"
+            sub={<span className="text-subtle">website leads waiting for outreach</span>}
+          />
+        ) : (
+          <StatCard
+            label="Demos built"
+            value={formatNumber(today.demosBuilt)}
+            icon={<Hammer />}
+            tone="teal"
+            sub={<Delta now={today.demosBuilt} before={today.demosBuiltYesterday} />}
+          />
+        )}
         <StatCard
           label="Messages sent"
           value={
@@ -173,7 +184,7 @@ export default async function OverviewPage() {
           <EmptyState
             icon={<Activity />}
             title="Nothing has happened yet"
-            description="Events appear here as jobs discover, scrape, build and contact leads."
+            description={`Events appear here as jobs discover, scrape${products ? "" : ", build"} and contact leads.`}
           />
         ) : (
           <div className="max-h-[520px] overflow-y-auto">

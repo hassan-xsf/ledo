@@ -154,7 +154,7 @@ export function SourceRowActions({ source }: { source: SocialSource }) {
   );
 }
 
-export function SocialRulesForm({ social }: { social: Settings["social"] }) {
+export function SocialRulesForm({ social, products = false }: { social: Settings["social"]; products?: boolean }) {
   const num = (name: keyof Settings["social"], label: string, hint?: string, step = 1, max?: number) => (
     <Field label={label} htmlFor={`s-${name}`} hint={hint}>
       <Input id={`s-${name}`} name={name} type="number" min={0} max={max} step={step} required defaultValue={Number(social[name])} className="num" />
@@ -212,7 +212,7 @@ export function SocialRulesForm({ social }: { social: Settings["social"] }) {
           {num("claimMinutes", "Claim expires (min)", "A row opened by an intern is hidden from others this long")}
           {num("enrichBatch", "Enrich batch", "Profiles per run")}
           {num("qualifyBatch", "Qualify batch")}
-          {num("buildBatch", "Build batch", "Store demos per run")}
+          {products ? <input type="hidden" name="buildBatch" value={social.buildBatch} /> : num("buildBatch", "Build batch", "Store demos per run")}
           {num("draftBatch", "Draft batch")}
         </div>
       </Section>

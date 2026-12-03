@@ -11,6 +11,7 @@ import { scrapeSite } from "@/lib/scraper";
 import { accounts } from "@/lib/session";
 import { DEFAULT_SETTINGS, getSettings, nicheNames, type Settings } from "@/lib/settings";
 import { runSocialBuildJob } from "@/lib/social/build";
+import { OFFER_URL } from "@/lib/offer";
 import { aiDraft, renderSocial, runSocialDraftJob } from "@/lib/social/draft";
 import { profilePatch } from "@/lib/social/enrich";
 import { logSocialEvent, normalizeHandle, profileUrl, transitionSocial } from "@/lib/social/leads";
@@ -141,7 +142,7 @@ export function websiteCard(l: Lead, claimMinutes = CLAIM_MIN, viewer?: ViewerIn
       case "building":
         return ["building", "Deploying the demo…"];
       case "demo_ready":
-        return ["ready", "Demo is live"];
+        return ["ready", l.demoUrl === OFFER_URL ? "Pitch ready to send" : "Demo is live"];
       case "handoff":
         return ["ready", `Send the contact form by hand: ${l.lastError ?? "the bot couldn't"}`];
       case "contacted":
@@ -205,9 +206,9 @@ export function socialCard(l: SocialLead, claimMinutes = CLAIM_MIN): LeadCard {
       case "building":
         return ["building", "Deploying the demo…"];
       case "demo_ready":
-        return busy(l.lockedAt) ? ["drafting", "Writing the message…"] : ["ready", "Demo is live"];
+        return busy(l.lockedAt) ? ["drafting", "Writing the message…"] : ["ready", l.demoUrl === OFFER_URL ? "Waiting for its message" : "Demo is live"];
       case "ready":
-        return ["ready", "Demo is live, message drafted"];
+        return ["ready", l.demoUrl === OFFER_URL ? "Message drafted" : "Demo is live, message drafted"];
       case "contacted":
         if (viewFollowUpDue(l)) return ["ready", "Viewed the demo: send the follow-up"];
         return ["contacted", `Messaged${l.contactedBy ? ` by ${l.contactedBy}` : ""}`];

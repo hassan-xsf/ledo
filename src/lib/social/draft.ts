@@ -1,6 +1,7 @@
 import type { SocialLead } from "@/db/schema";
 import { getSettings, renderTemplate, stripDashes, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialChannel } from "@/lib/types";
+import { renderPitch } from "@/lib/offer";
 import { aiAvailable, askText } from "@/providers/ai";
 import { claimSocial, recordSocialFailure, transitionSocial } from "./leads";
 import { channelTarget } from "./links";
@@ -39,6 +40,11 @@ export const isComment = (lead: Pick<SocialLead, "platform">, channel: SocialCha
 
 export function renderSocial(lead: SocialLead, channel: SocialChannel, kind: "initial" | "follow_up", settings: Settings) {
   const vars = socialVars(lead, settings);
+  if (settings.offer.mode === "products") {
+    const pitch = renderPitch(settings.offer, lead.id, { ...vars, firstName: "there", niche: lead.ai?.niche || lead.category || "" }, "chat");
+    const body = kind === "follow_up" ? settings.offer.followUp : isComment(lead, channel) ? settings.offer.comment : null;
+    return { body: body ? renderTemplate(body, { ...vars, hook: GENERIC_HOOK }).trim() : pitch.body, subject: renderTemplate(settings.offer.subject, { ...vars, businessName: vars.name }) };
+  }
   return {
     body: renderTemplate(templateFor(kind === "initial" && isComment(lead, channel) ? "messenger" : channel, kind, settings), vars).trim(),
     subject: renderTemplate(settings.socialTemplates.emailSubject, vars),
@@ -72,9 +78,63 @@ export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = fal
   return null;
 }
 
+/** Products-mode Facebook comment opener when there's no AI line. */
+const GENERIC_HOOK = "Great work on your recent jobs!";
+
+/** What the AI knows about the account: profile, website and recent post captions. */
+function leadContext(lead: SocialLead, site: string | null): string {
+  return [
+    `Seller: @${lead.handle}${lead.displayName ? ` (${lead.displayName})` : ""}`,
+    lead.bio ? `Bio: ${lead.bio}` : "",
+    `Their website: ${site ?? "none"}`,
+    lead.ai?.products.length ? `Products: ${lead.ai.products.map((p) => `${p.name}${p.price ? ` ${p.price}` : ""}`).join("; ")}` : "",
+    lead.pain?.examples.length ? `Buyer comments: ${lead.pain.examples.join(" | ")}` : "",
+    ...sortedPosts(lead.posts).slice(0, 5).map((p) => `Post: ${(p.caption ?? "").slice(0, 150)}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Products-mode DM: "Hey!", the AI's personal line, then the fixed A/B pitch without its own greeting. */
+export function composeProductDm(hook: string, pitch: string): string {
+  return `Hey!\n\n${cap(hook)}\n\n${cap(pitch.replace(/^(?:hi|hey|hello)\b[^,\n]{0,40},\s*/i, ""))}`;
+}
+
+/**
+ * Products mode: the pitch stays the fixed A/B copy and only the opening line is the AI's, so no two DMs are identical
+ * (identical DMs get flagged as spam). Facebook: the AI's "great work on ..." line opens the comment template.
+ */
+async function productDraft(lead: SocialLead, channel: SocialChannel, settings: Settings): Promise<string | null> {
+  const site = ownWebsite(lead);
+  const comment = isComment(lead, channel);
+  const text = await askText({
+    task: "write_social",
+    system: comment ? commentSystem(settings, site) : [
+      `You write the first line of a ${channel === "whatsapp" ? "WhatsApp message" : "Instagram DM"} from ${settings.sender.name} to a small service business. Code adds the greeting and the rest of the message, so write only this one line.`,
+      "One sentence reacting to one true, specific thing from their recent posts or bio (a job, a project, a town, a service), like a person who just scrolled their feed. Never invent facts.",
+      `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts use.`,
+      "No pitch, no mention of tools, websites or software, no question, no greeting, no link, no sign-off. No dashes, hashtags, emoji or placeholders. Under 20 words, ends with a full stop.",
+      settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
+      "Example: Saw the rooftop unit swap you posted in Plano, really clean install.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    user: leadContext(lead, site),
+    mock: () => null,
+    maxTokens: 120,
+    temperature: 0.7,
+  });
+  const hook = text ? hookOf(text, ".") : null;
+  if (!hook || hook.length > 160 || /[—–]|\s-\s|\{\{|\[/.test(hook) || (site && NO_SITE_CLAIM.test(hook))) return null;
+  if (comment) return renderTemplate(settings.offer.comment, { ...socialVars(lead, settings), hook: cap(hook) }).trim();
+  return composeProductDm(hook, renderSocial(lead, channel, "initial", settings).body);
+}
+
 export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings: Settings): Promise<string | null> {
+  if (settings.offer.mode === "products") return productDraft(lead, channel, settings);
   const vars = socialVars(lead, settings);
-  const posts = sortedPosts(lead.posts).slice(0, 5);
   const site = ownWebsite(lead);
   const comment = isComment(lead, channel); // Facebook: a short public "great work on ..." comment on their latest post
   const text = await askText({
@@ -93,16 +153,7 @@ export async function aiDraft(lead: SocialLead, channel: SocialChannel, settings
     ]
       .filter(Boolean)
       .join("\n"),
-    user: [
-      `Seller: @${lead.handle}${lead.displayName ? ` (${lead.displayName})` : ""}`,
-      lead.bio ? `Bio: ${lead.bio}` : "",
-      `Their website: ${site ?? "none"}`,
-      lead.ai?.products.length ? `Products: ${lead.ai.products.map((p) => `${p.name}${p.price ? ` ${p.price}` : ""}`).join("; ")}` : "",
-      lead.pain?.examples.length ? `Buyer comments: ${lead.pain.examples.join(" | ")}` : "",
-      ...posts.map((p) => `Post: ${(p.caption ?? "").slice(0, 150)}`),
-    ]
-      .filter(Boolean)
-      .join("\n"),
+    user: leadContext(lead, site),
     mock: () => null,
     maxTokens: 250,
     temperature: 0.6,

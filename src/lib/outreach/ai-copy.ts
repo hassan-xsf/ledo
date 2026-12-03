@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Lead } from "@/db/schema";
+import { renderPitch, type PitchVariant } from "@/lib/offer";
 import { aiAvailable, askJson } from "@/providers/ai";
 import { stripDashes, type Settings } from "@/lib/settings";
 import { renderEmail, renderFormMessage, templateVars, type RenderedMessage } from "./templates";
@@ -8,6 +9,8 @@ export interface Draft extends RenderedMessage {
   generatedBy: "ai" | "template";
   /** Why the AI draft was rejected, when it fell back to the template. */
   fallbackReason?: string;
+  /** Products mode: which A/B pitch it is. */
+  variant?: PitchVariant;
 }
 
 export interface OutreachCopy {
@@ -32,6 +35,13 @@ type Vars = Record<string, string>;
  * template, so outreach always has copy to send.
  */
 export async function draftOutreach(lead: Lead, settings: Settings): Promise<OutreachCopy> {
+  if (settings.offer.mode === "products") {
+    const vars = templateVars(lead, settings);
+    return {
+      email: { ...renderPitch(settings.offer, lead.id, vars, "email"), generatedBy: "template" },
+      form: { ...renderPitch(settings.offer, lead.id, vars, "form"), generatedBy: "template" },
+    };
+  }
   const templates: OutreachCopy = {
     email: { ...renderEmail(lead, settings), generatedBy: "template" },
     form: { ...renderFormMessage(lead, settings), generatedBy: "template" },

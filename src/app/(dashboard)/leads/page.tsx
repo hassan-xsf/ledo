@@ -17,6 +17,7 @@ import {
   listLeads,
   parseLeadFilters,
 } from "@/lib/queries/leads";
+import { getSetting } from "@/lib/settings";
 import { LEAD_STATUSES } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -31,10 +32,11 @@ function toQuery(params: Record<string, string | undefined>) {
 
 export default async function LeadsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const filters = parseLeadFilters(await searchParams);
-  const [{ rows, total }, counts, campaigns] = await Promise.all([
+  const [{ rows, total }, counts, campaigns, offer] = await Promise.all([
     listLeads(filters),
     leadStatusCounts(filters),
     campaignOptions(),
+    getSetting("offer"),
   ]);
   const params = leadFilterParams(filters);
   const anyFilter = !!(filters.q || filters.campaignId || filters.has || filters.status);
@@ -101,7 +103,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           )
         ) : (
           <>
-            <LeadsTable rows={rows} sort={{ sort: filters.sort, dir: filters.dir }} baseParams={params} />
+            <LeadsTable rows={rows} sort={{ sort: filters.sort, dir: filters.dir }} baseParams={params} showDemo={offer.mode === "websites"} />
             <Pagination page={filters.page} pageSize={LEADS_PAGE_SIZE} total={total} basePath="/leads" params={params} />
           </>
         )}

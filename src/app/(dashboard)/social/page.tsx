@@ -30,6 +30,7 @@ import {
   socialStatusCounts,
   type QueueTab,
 } from "@/lib/queries/social";
+import { OFFER_URL } from "@/lib/offer";
 import { getSettings } from "@/lib/settings";
 import { renderSocial } from "@/lib/social/draft";
 import { viewFollowUpDraft, viewFollowUpDue } from "@/lib/social/sent";
@@ -68,7 +69,8 @@ function toQueueLead(l: SocialLead, reply?: QueueLead["reply"]): QueueLead {
     products: l.ai?.products ?? [],
     foundVia: l.foundVia,
     channel: (l.channel ?? "instagram") as SocialChannel,
-    demoUrl: l.demoUrl,
+    // Products mode: the "demo" is our offer page, not theirs; the row shows no demo line.
+    demoUrl: l.demoUrl === OFFER_URL ? null : l.demoUrl,
     demoVideoUrl: l.demoVideoUrl,
     demoViewedAt: l.demoViewedAt,
     contactedAt: l.contactedAt,
@@ -138,7 +140,7 @@ async function Queue({ tab, user }: { tab: QueueTab; user: string }) {
 
   if (rows.length === 0) {
     const empty: Record<QueueTab, [string, string]> = {
-      send: ["Nothing to send right now", "New sellers appear here once they're qualified and their store demo is built."],
+      send: ["Nothing to send right now", settings.offer.mode === "products" ? "New leads appear here once they're qualified and their message is drafted." : "New sellers appear here once they're qualified and their store demo is built."],
       followups: ["No follow-ups due", `Follow-ups come up ${settings.social.followUpDays} days after a message with no reply.`],
       waiting: ["Nobody waiting", "Leads you've messaged show here until they reply."],
       replied: ["No replies yet", "Log replies with Got reply on a follow-up or waiting lead."],
@@ -307,7 +309,7 @@ async function AllLeads({ sp }: { sp: Record<string, string | string[] | undefin
                               </li>
                             ))}
                           </ul>
-                          {l.demoUrl ? (
+                          {l.demoUrl && l.demoUrl !== OFFER_URL ? (
                             <a href={l.demoUrl} target="_blank" rel="noreferrer" className="mt-2 block font-mono text-2xs text-subtle hover:text-fg">
                               {l.demoUrl}
                             </a>

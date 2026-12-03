@@ -18,6 +18,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { StatusPill } from "@/components/ui/status-pill";
 import { LEAD_STATUS_META } from "@/components/tones";
 import { getLeadDetail } from "@/lib/queries/leads";
+import { getSetting } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,8 @@ export default async function LeadDetailPage({ params }: Props) {
   const { id: raw } = await params;
   const id = Number.parseInt(raw, 10);
   if (!Number.isInteger(id) || id <= 0) notFound();
-  const detail = await getLeadDetail(id);
+  const [detail, offer] = await Promise.all([getLeadDetail(id), getSetting("offer")]);
+  const products = offer.mode === "products";
   if (!detail) notFound();
   const { lead, campaign, events, messages } = detail;
   const locked = lead.lockedAt && Date.now() - lead.lockedAt.getTime() < 15 * 60_000;
@@ -86,7 +88,7 @@ export default async function LeadDetailPage({ params }: Props) {
         <div className="grid gap-4 px-4 py-3 lg:grid-cols-[auto_auto_1fr]">
           <div>
             <p className="label mb-2">Run for this lead</p>
-            <LeadRunButtons leadId={lead.id} status={lead.status} />
+            <LeadRunButtons leadId={lead.id} status={lead.status} products={products} />
           </div>
           <div className="lg:border-l lg:border-border lg:pl-4">
             <p className="label mb-2">Status</p>
@@ -111,7 +113,7 @@ export default async function LeadDetailPage({ params }: Props) {
           </Card>
         </div>
         <div className="flex flex-col gap-4">
-          <DemoPanel lead={lead} />
+          {products ? null : <DemoPanel lead={lead} />}
           <ContactFormPanel form={lead.contactForm ?? null} />
           <BrandingPanel branding={lead.branding ?? null} />
         </div>

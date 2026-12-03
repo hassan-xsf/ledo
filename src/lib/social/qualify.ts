@@ -5,6 +5,7 @@ import { socialLeads, socialSources, type SocialLead } from "@/db/schema";
 import { getSettings, nicheNames, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialAiVerdict } from "@/lib/types";
 import { aiAvailable, askJson } from "@/providers/ai";
+import { syncOfferMode } from "@/lib/pipeline/offer-mode";
 import { claimSocial, insertSeeds, recordSocialFailure, transitionSocial } from "./leads";
 import { countryReject, isAdvertiser, painScore, painSignals, sortedPosts } from "./signals";
 
@@ -99,6 +100,8 @@ export async function runSocialQualifyJob(opts: JobOptions = {}): Promise<JobRes
       await recordSocialFailure(lead, err);
     }
   }
+  // Products mode has no build step: qualified sellers are ready for a draft right away.
+  if (settings.offer.mode === "products") await syncOfferMode("products");
   return { ...result, message: lookalikes ? `${lookalikes} lookalike accounts added` : undefined };
 }
 

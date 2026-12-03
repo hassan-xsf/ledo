@@ -117,6 +117,9 @@ export const JOBS: Record<JobName, JobDefinition> = {
   },
 };
 
+/** Jobs that only matter when demo sites are built (Settings → Offer = websites). Hidden in products mode, where they no-op. */
+export const DEMO_JOBS: readonly JobName[] = ["build", "build-poll", "social-build"];
+
 /** "build-poll" -> "CRON_BUILD_POLL_SCHEDULE" */
 export function scheduleEnvKey(job: JobName): string {
   return `CRON_${job.toUpperCase().replace(/-/g, "_")}_SCHEDULE`;

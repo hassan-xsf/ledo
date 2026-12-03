@@ -63,10 +63,13 @@ export function LeadsTable({
   rows,
   sort,
   baseParams,
+  showDemo = true,
 }: {
   rows: LeadRow[];
   sort: SortState;
   baseParams: Record<string, string | undefined>;
+  /** Off in products mode: no demo sites are built. */
+  showDemo?: boolean;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -129,7 +132,7 @@ export function LeadsTable({
               <SortHeader label="Campaign" sortKey="campaign" current={sort} baseParams={baseParams} />
               <SortHeader label="Status" sortKey="status" current={sort} baseParams={baseParams} />
               <th>Contact</th>
-              <th>Demo</th>
+              {showDemo ? <th>Demo</th> : null}
               <th>Method</th>
               <SortHeader label="Attempts" sortKey="attempts" current={sort} baseParams={baseParams} />
               <SortHeader label="Updated" sortKey="updated" current={sort} baseParams={baseParams} className="text-right" />
@@ -178,7 +181,7 @@ export function LeadsTable({
                       hasCaptcha={r.hasCaptcha}
                     />
                   </td>
-                  <td className="max-w-[170px]">
+                  {showDemo ? <td className="max-w-[170px]">
                     {r.demoUrl ? (
                       <a
                         href={r.demoUrl}
@@ -192,7 +195,7 @@ export function LeadsTable({
                     ) : (
                       <span className="text-xs text-subtle">—</span>
                     )}
-                  </td>
+                  </td> : null}
                   <td>
                     {r.contactMethod ? (
                       <span className="text-xs capitalize text-muted">{r.contactMethod}</span>
