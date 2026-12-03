@@ -42,7 +42,8 @@ export function renderSocial(lead: SocialLead, channel: SocialChannel, kind: "in
   const vars = socialVars(lead, settings);
   if (settings.offer.mode === "products") {
     const pitch = renderPitch(settings.offer, lead.id, { ...vars, firstName: "there", niche: lead.ai?.niche || lead.category || "" }, "chat");
-    const body = kind === "follow_up" ? settings.offer.followUp : isComment(lead, channel) ? settings.offer.comment : null;
+    // Products: only a real Facebook comment (messenger) is the short comment; WhatsApp to a Facebook lead gets the full pitch.
+    const body = kind === "follow_up" ? settings.offer.followUp : channel === "messenger" ? settings.offer.comment : null;
     return { body: body ? renderTemplate(body, { ...vars, hook: GENERIC_HOOK }).trim() : pitch.body, subject: renderTemplate(settings.offer.subject, { ...vars, businessName: vars.name }) };
   }
   return {
@@ -108,14 +109,14 @@ export function composeProductDm(hook: string, pitch: string): string {
  */
 async function productDraft(lead: SocialLead, channel: SocialChannel, settings: Settings): Promise<string | null> {
   const site = ownWebsite(lead);
-  const comment = isComment(lead, channel);
+  const comment = channel === "messenger";
   const text = await askText({
     task: "write_social",
     system: comment ? commentSystem(settings, site) : [
       `You write the first line of a ${channel === "whatsapp" ? "WhatsApp message" : "Instagram DM"} from ${settings.sender.name} to a small service business. Code adds the greeting and the rest of the message, so write only this one line.`,
       "One sentence reacting to one true, specific thing from their recent posts or bio (a job, a project, a town, a service), like a person who just scrolled their feed. Never invent facts.",
       `Tone: ${settings.ai.tone}. Always write in English, whatever language their posts use.`,
-      "No pitch, no mention of tools, websites or software, no question, no greeting, no link, no sign-off. No dashes, hashtags, emoji or placeholders. Under 20 words, ends with a full stop.",
+      "No pitch, no mention of tools, websites or software, no question, no greeting, no link, no sign-off. No dashes, hashtags, emoji or placeholders. Under 20 words, ends with a full stop. Avoid exact counts and prices; describe the work instead.",
       settings.ai.extraInstructions ? `Also: ${settings.ai.extraInstructions}` : "",
       "Example: Saw the rooftop unit swap you posted in Plano, really clean install.",
     ]
@@ -127,7 +128,8 @@ async function productDraft(lead: SocialLead, channel: SocialChannel, settings: 
     temperature: 0.7,
   });
   const hook = text ? hookOf(text, ".") : null;
-  if (!hook || hook.length > 160 || /[—–]|\s-\s|\{\{|\[/.test(hook) || (site && NO_SITE_CLAIM.test(hook))) return null;
+  // Long numbers ("the 6267 tiles") read like a scraper, not a person.
+  if (!hook || hook.length > 160 || /[—–]|\s-\s|\{\{|\[|\d{3,}/.test(hook) || (site && NO_SITE_CLAIM.test(hook))) return null;
   if (comment) return renderTemplate(settings.offer.comment, { ...socialVars(lead, settings), hook: cap(hook) }).trim();
   return composeProductDm(hook, renderSocial(lead, channel, "initial", settings).body);
 }
