@@ -116,8 +116,14 @@ async function offersData(since: Date | null): Promise<OffersData | null> {
   try {
     const [visits, contacts] = await Promise.all([
       offersClient<Row[]>`
-        select ref, min(created_at) filter (where event = 'view') as viewed_at, bool_or(event = 'watch') as watched
-          from visits group by ref`,
+        select ref, min(created_at) filter (where event = 'view' and not exists (
+                 -- Link scanners open quotes + posts within a second of each other (a person can't), often in bursts
+                 -- for a minute or two: views within 10 min of such a pair are the scanner, not a person.
+                 select 1 from visits a join visits b on b.ref = a.ref and b.site <> a.site and b.event = 'view'
+                  where a.ref = v.ref and a.event = 'view' and abs(extract(epoch from a.created_at - b.created_at)) < 3
+                    and v.created_at between a.created_at - interval '10 minutes' and a.created_at + interval '10 minutes')) as viewed_at,
+               bool_or(event = 'watch') as watched
+          from visits v group by ref`,
       offersClient<Row[]>`
         select coalesce(substring(extra->>'page' from '[?&]r=([ws][0-9]+)'), substring(extra->>'page' from '^https?://[^/]+/([a-z0-9]{3,10})(?:[?#]|$)')) as ref, created_at, name, business, contact,
                coalesce(extra->>'intent' = 'purchase', false) as purchase

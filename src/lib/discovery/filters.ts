@@ -59,6 +59,8 @@ export const BLOCKED_HOSTS = [
   "jobber.com",
   "getjobber.com",
   "housecallpro.com", "microsoft.com", "thespruce.com", "dwgmodels.com", "brightview.com", "trugreen.com", "lawndoctor.com", "davey.com", "homedepot.com", "lowes.com", "forbes.com", "bobvila.com", "thisoldhouse.com", "wikipedia.org", "reddit.com", "amazon.com", "bing.com", "duckduckgo.com",
+  // Hosting, link wrappers and blog farms: never a business's own site.
+  "outlook.com", "time.is", "vercel.com", "vercel.app", "netlify.app", "herokuapp.com", "github.io", "core.windows.net", "amazonaws.com", "cloudfront.net", "widblog.com",
 ];
 
 /** True if the host is (a subdomain of) a blocked host. */

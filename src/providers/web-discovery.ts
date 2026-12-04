@@ -32,6 +32,15 @@ export function businessNameFromTitle(title: string, host = ""): string {
   return label.length >= 4 && label.length <= 30 ? label.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
 }
 
+// Web search drifts off-trade (florists, radio stations, time.is): keep a result only if it names a home trade.
+const TRADE_WORDS = /\b(hvac|heating|heater|heat pumps?|air condition\w*|a\/?c|cooling|furnaces?|boilers?|ducts?|plumb\w*|drains?|sewers?|septic|rooters?|water heaters?|roof\w*|gutters?|shingles?|electric\w*|wiring|generators?|landscap\w*|lawns?|trees?|turf|irrigation|sprinklers?|hardscap\w*|mechanical|refrigeration)\b/i;
+const TRADE_IN_HOST = /hvac|heat|cool|air|furnace|plumb|drain|sewer|rooter|roof|gutter|electric|landscap|lawn|tree|turf|irrigat|sprinkler|hardscap|mechanical|comfort|climate/i;
+
+/** True if the title, snippet or domain is about a home-service trade. */
+export function looksLikeTrade(title: string, snippet: string, host: string): boolean {
+  return TRADE_WORDS.test(`${title} ${snippet}`) || TRADE_IN_HOST.test(host.replace(/^www\./, "").split(".")[0] ?? "");
+}
+
 /** Homepage URL if the result looks like a company site, else null. */
 export function homepageOf(url: string, title: string): string | null {
   if (NOT_A_BUSINESS.test(title)) return null;
@@ -59,8 +68,10 @@ export const searxngWebProvider: DiscoveryProvider = {
     if (page === 0 && results.length === 0) throw new Error("SearXNG returned nothing (its engines are probably suspended for too many requests)");
     await recordUsage("searxng", "discovery", { units: results.length, detail: `${query} p${page}` });
     const places = results.flatMap((r) => {
+      const host = new URL(r.url).hostname;
+      if (!looksLikeTrade(r.title, r.snippet, host)) return [];
       const site = homepageOf(r.url, r.title);
-      const name = businessNameFromTitle(r.title, new URL(r.url).hostname);
+      const name = businessNameFromTitle(r.title, host);
       return site && name ? [{ externalId: site, businessName: name, websiteUrl: site }] : [];
     });
     return { places, nextCursor: results.length > 0 && page < MAX_PAGE ? String(page + 1) : null };

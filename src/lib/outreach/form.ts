@@ -648,7 +648,8 @@ async function submitAndConfirm(
   await pause(400, 900);
   if (button) {
     // A sticky header over the button times the real click out; a DOM click still submits.
-    await button.click({ timeout: 5_000 }).catch(() => button.dispatchEvent("click"));
+    // The page navigating away after a real submit also fails both: never throw here, the checks below decide (12-04 double send).
+    await button.click({ timeout: 5_000 }).catch(() => button.dispatchEvent("click", undefined, { timeout: 3_000 }).catch(() => {}));
   } else {
     await formEl.evaluate((f) => (f as HTMLFormElement).requestSubmit?.(), undefined, { timeout: 3_000 });
   }
