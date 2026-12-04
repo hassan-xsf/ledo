@@ -72,11 +72,12 @@ async function bestForm(forms: ContactForm[], useAi: boolean): Promise<ContactFo
  * Crawl a business website and pull out emails, the best contact form and
  * branding. No database access. Throws if the homepage can't be fetched.
  * With `useAi`, the in-house model fills gaps the rules leave (see ai-assist.ts).
+ * `lean` (products mode, no demo to build): no stylesheet downloads or site audit, and only the socials are kept.
  */
 export async function scrapeSite(
   url: string,
   options: Partial<CrawlOptions> = {},
-  { useAi = aiAvailable() }: { useAi?: boolean } = {},
+  { useAi = aiAvailable(), lean = false }: { useAi?: boolean; lean?: boolean } = {},
 ): Promise<ScrapeResult> {
   const opts = { ...defaultOptions(), ...options };
   const crawl = await crawlSite(url, opts);
@@ -108,7 +109,7 @@ export async function scrapeSite(
   const [home, ...rest] = pages;
   if (home) {
     const stylesheets: string[] = [];
-    for (const href of brandStylesheets(home.$, home.url, domain)) {
+    for (const href of lean ? [] : brandStylesheets(home.$, home.url, domain)) {
       if (!crawl.robots.isAllowed(href)) continue;
       try {
         const res = await fetchResource(href, opts, "text/css,*/*;q=0.1");
@@ -118,13 +119,14 @@ export async function scrapeSite(
       }
     }
     branding = extractBranding(home.$, home.url, stylesheets);
-    siteAudit = auditSite(home, home.url.startsWith("http:") ? await httpsWorks(home.url, opts) : undefined);
+    if (!lean) siteAudit = auditSite(home, home.url.startsWith("http:") ? await httpsWorks(home.url, opts) : undefined);
     for (const page of rest) {
       const { socials, services } = extractBranding(page.$, page.url);
       branding = mergeBranding(branding, { socials, services });
     }
   }
 
+  if (lean) branding = branding.socials ? { socials: branding.socials } : {};
   const ranked = rankEmails([...emails], domain);
   return {
     url,

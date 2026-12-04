@@ -31,7 +31,7 @@ function summarise(result: ScrapeResult): string {
 }
 
 /** Scrape one claimed lead and move it to qualified / disqualified / suppressed. */
-async function scrapeLead(lead: Lead, useAi: boolean, useEmail: boolean) {
+async function scrapeLead(lead: Lead, useAi: boolean, useEmail: boolean, lean: boolean) {
   if (await isSuppressed([lead.domain])) {
     await transitionLead(lead, "suppressed", { stage: "scrape", message: "Domain is on the suppression list" });
     return;
@@ -39,7 +39,7 @@ async function scrapeLead(lead: Lead, useAi: boolean, useEmail: boolean) {
 
   let result: ScrapeResult;
   try {
-    result = await scrapeSite(lead.websiteUrl, {}, { useAi });
+    result = await scrapeSite(lead.websiteUrl, {}, { useAi, lean });
   } catch (err) {
     if (!(err instanceof SiteUnreachableError)) throw err;
     await transitionLead(lead, "disqualified", { stage: "scrape", message: `Site unreachable: ${err.message}` });
@@ -118,7 +118,7 @@ export async function runScrapeJob(opts: JobOptions = {}): Promise<JobResult> {
   const outcomes: string[] = [];
   await eachLimit(batch, CONCURRENCY, async (lead) => {
     try {
-      await scrapeLead(lead, useAi, limits.useEmail);
+      await scrapeLead(lead, useAi, limits.useEmail, offer.mode === "products");
       succeeded++;
     } catch (err) {
       failed++;

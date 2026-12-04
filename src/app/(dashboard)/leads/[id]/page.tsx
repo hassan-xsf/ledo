@@ -115,7 +115,7 @@ export default async function LeadDetailPage({ params }: Props) {
         <div className="flex flex-col gap-4">
           {products ? null : <DemoPanel lead={lead} />}
           <ContactFormPanel form={lead.contactForm ?? null} />
-          <BrandingPanel branding={lead.branding ?? null} />
+          {products ? null : <BrandingPanel branding={lead.branding ?? null} />}
         </div>
         <div className="flex flex-col gap-4">
           <TimelinePanel events={events} />
