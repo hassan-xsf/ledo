@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Lead } from "@/db/schema";
-import { renderPitch, type PitchVariant } from "@/lib/offer";
+import { leadCode, renderPitch, type PitchVariant } from "@/lib/offer";
 import { aiAvailable, askJson } from "@/providers/ai";
 import { stripDashes, type Settings } from "@/lib/settings";
 import { renderEmail, renderFormMessage, templateVars, type RenderedMessage } from "./templates";
@@ -38,8 +38,8 @@ export async function draftOutreach(lead: Lead, settings: Settings): Promise<Out
   if (settings.offer.mode === "products") {
     const vars = templateVars(lead, settings);
     return {
-      email: { ...renderPitch(settings.offer, lead.id, vars, "email", `w${lead.id}`), generatedBy: "template" },
-      form: { ...renderPitch(settings.offer, lead.id, vars, "form", `w${lead.id}`), generatedBy: "template" },
+      email: { ...renderPitch(settings.offer, lead.id, vars, "email", leadCode("website", lead.id)), generatedBy: "template" },
+      form: { ...renderPitch(settings.offer, lead.id, vars, "form", leadCode("website", lead.id)), generatedBy: "template" },
     };
   }
   const templates: OutreachCopy = {

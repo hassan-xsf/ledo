@@ -10,13 +10,23 @@ export type PitchVariant = "A" | "B";
 /** Even ids get A, odd get B: an even split with nothing stored. Stats group the same way. */
 export const pitchVariant = (leadId: number): PitchVariant => (leadId % 2 === 0 ? "A" : "B");
 
+const CODE_SPACE = 36 ** 4;
 /**
- * Our product links get ?r=<ref> (w<lead id> website lead, s<id> social lead). The landing pages beacon opens and
- * unmuted plays to the kyne_offers DB per ref, and the contact form sends its page URL, so the Campaign page can
- * tie views and form sends back to the lead, its variant and its channel.
+ * 4-char code for a lead's pitch links (quotes.kyne.dev/k3x9): an affine scramble of id*2+kind mod 36^4, so it looks
+ * random, never collides and needs no table. shortcut: ids must stay under 839,808; go to 5 chars past that.
  */
-export const tagLinks = (text: string, ref: string) =>
-  text.replace(/https:\/\/(quotes|posts)\.kyne\.dev\/?(?![\w/?#-])/g, `https://$1.kyne.dev/?r=${ref}`);
+export function leadCode(kind: "website" | "social", id: number): string {
+  const n = BigInt(id * 2 + (kind === "social" ? 1 : 0));
+  return Number((n * 1_000_003n + 777_777n) % BigInt(CODE_SPACE)).toString(36).padStart(4, "0");
+}
+
+/**
+ * Our product links become https://quotes.kyne.dev/<code>. The landing pages beacon opens and unmuted plays to the
+ * kyne_offers DB per code, and the contact form sends its page URL, so the Campaign page can tie views and form
+ * sends back to the lead, its variant and its channel. (The first forms on 12-04 went out with ?r=w<id>.)
+ */
+export const tagLinks = (text: string, code: string) =>
+  text.replace(/https:\/\/(quotes|posts)\.kyne\.dev\/?(?![\w/?#-])/g, `https://$1.kyne.dev/${code}`);
 
 /** How they answer: a contact form has no reply thread, so it points at kyne.dev/contact. */
 const REPLY = { form: "send me a note at kyne.dev/contact", chat: "reply here" } as const;

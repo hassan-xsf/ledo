@@ -2,13 +2,14 @@ import postgres from "postgres";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { env } from "@/lib/env";
-import { nicheLabel, pitchVariant, type PitchVariant } from "@/lib/offer";
+import { leadCode, nicheLabel, pitchVariant, type PitchVariant } from "@/lib/offer";
 
 /**
  * The products campaign (quotes + posts pitch): every lead that got a message linking quotes/posts.kyne.dev,
  * joined with what happened next. Replies come from Ledo (inbox, /social "Got reply", status buttons);
  * opens, video plays and contact forms come from the landing pages' own DB (hosting/, KYNE_OFFERS_DATABASE_URL)
- * through the ?r=<ref> on each pitch link (src/lib/offer.ts tagLinks).
+ * through the 4-char code on each pitch link, quotes.kyne.dev/<code> (src/lib/offer.ts leadCode). The first forms on
+ * 12-04 went out with ?r=w<id> instead; both are matched.
  */
 
 const PITCH_RE = "(quotes|posts)\\.kyne\\.dev";
@@ -83,7 +84,7 @@ async function pitchedLeads(): Promise<Pitched[]> {
     // Marked replied/won by hand without a timeline event: fall back to the last update.
     const repliedAt = d(r.replied_at) ?? (["replied", "won"].includes(status) ? d(r.updated_at) : null);
     return {
-      ref: `${kind === "website" ? "w" : "s"}${id}`,
+      ref: leadCode(kind, id),
       leadId: id,
       kind,
       name: String(r.name ?? ""),
@@ -118,7 +119,7 @@ async function offersData(since: Date | null): Promise<OffersData | null> {
         select ref, min(created_at) filter (where event = 'view') as viewed_at, bool_or(event = 'watch') as watched
           from visits group by ref`,
       offersClient<Row[]>`
-        select substring(extra->>'page' from '[?&]r=([ws][0-9]+)') as ref, created_at, name, business, contact,
+        select coalesce(substring(extra->>'page' from '[?&]r=([ws][0-9]+)'), substring(extra->>'page' from '^https?://[^/]+/([a-z0-9]{3,10})(?:[?#]|$)')) as ref, created_at, name, business, contact,
                coalesce(extra->>'intent' = 'purchase', false) as purchase
           from leads where created_at >= ${from} order by created_at`,
     ]);
@@ -148,7 +149,8 @@ const last10 = (s: string | null) => (s ?? "").replace(/\D/g, "").slice(-10);
  */
 export function attach(leads: Pitched[], offers: OffersData | null): { leads: Pitched[]; unmatched: OffersContact[] } {
   if (!offers) return { leads, unmatched: [] };
-  const byRef = new Map(leads.map((l) => [l.ref, l]));
+  // The code, plus the ?r=w<id> / s<id> ref the first 12-04 forms carried.
+  const byRef = new Map(leads.flatMap((l) => [[l.ref, l], [`${l.kind === "website" ? "w" : "s"}${l.leadId}`, l]] as const));
   for (const v of offers.visits) {
     const l = byRef.get(v.ref);
     if (!l) continue;
