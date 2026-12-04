@@ -43,8 +43,10 @@ export function isSunday(now: Date, timeZone?: string | null): boolean {
 
 type SendWindow = { sendWindowStartHour: number; sendWindowEndHour: number };
 
-/** True if `now` falls in [start, end) local hours (in `timeZone`, else the worker's), never on Sunday. Supports windows that wrap midnight. */
+/** True if `now` falls in [start, end) local hours (in `timeZone`, else Eastern), never on Sunday. Supports windows that wrap midnight. */
 export function inSendWindow(now: Date, limits: SendWindow, timeZone?: string | null): boolean {
+  // shortcut: no address = Eastern (campaigns are all US; the worker clock is UTC, which sent 5h early). Upgrade if campaigns go abroad.
+  timeZone ||= "America/New_York";
   if (isSunday(now, timeZone)) return false; // Hassan: nothing goes out on Sunday.
   const h = localHour(now, timeZone);
   const { sendWindowStartHour: start, sendWindowEndHour: end } = limits;

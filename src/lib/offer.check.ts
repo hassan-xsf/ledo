@@ -2,7 +2,7 @@ import "@/lib/load-env";
 import assert from "node:assert/strict";
 import { nicheLabel, pitchVariant, renderPitch, tagLinks } from "./offer";
 import { DEFAULT_SETTINGS, renderTemplate } from "./settings";
-import { composeProductDm } from "./social/draft";
+import { badHook, composeProductDm } from "./social/draft";
 
 const offer = DEFAULT_SETTINGS.offer;
 const vars = { firstName: "Mike", niche: "hvac", senderName: "Hassan", businessName: "Cool Air", unsubscribeUrl: "https://x/u/1" };
@@ -35,3 +35,8 @@ assert.ok(chatB.body.includes("https://quotes.kyne.dev/?r=s11") && !chatB.body.i
 assert.equal(tagLinks("see https://posts.kyne.dev. or https://quotes.kyne.dev/", "s5"), "see https://posts.kyne.dev/?r=s5. or https://quotes.kyne.dev/?r=s5");
 assert.equal(tagLinks("https://quotes.kyne.dev/?r=w1 https://kyne.dev/contact https://posts.kyne.dev/pricing", "w2"), "https://quotes.kyne.dev/?r=w1 https://kyne.dev/contact https://posts.kyne.dev/pricing");
 console.log("offer checks passed");
+assert.ok(badHook("I’m sorry, but I can’t help with that"));
+assert.ok(badHook("I'm sorry, but I can't generate that comment without knowing the project"));
+assert.ok(badHook("Saw your podcast with @jusue_roofing_ on roofing tips"));
+assert.ok(!badHook("Saw the 5 zone ductless install you posted, nice work"));
+console.log("hook checks passed");

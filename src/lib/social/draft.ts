@@ -69,6 +69,13 @@ export function ownWebsite(lead: Pick<SocialLead, "externalUrls">): string | nul
 
 const NO_SITE_CLAIM = /\b(?:don'?t|do not|doesn'?t|does not)\s+(?:yet\s+)?have\s+(?:a|any)\s+website|\bno\s+website\b|\bwithout\s+a\s+website\b|\bwebsite\s+yet\b/i;
 
+/**
+ * Products-mode AI opener that must not go out: a refusal ("I'm sorry, but I can't help with that" went out as a
+ * comment once), an @handle, long numbers ("the 6267 tiles" reads like a scraper), dashes or template leftovers.
+ */
+export const badHook = (h: string) =>
+  h.length > 160 || /[—–]|\s-\s|\{\{|\[|\d{3,}|@\w/.test(h) || /\b(sorry|apologi[sz]e|can['’]?t|cannot|unable to|as an ai|i don['’]?t)\b/i.test(h);
+
 /** What's wrong with an AI draft, or null if it can be used. */
 export function checkSocialDraft(text: string, demoUrl: string, hasWebsite = false, maxChars = MAX_CHARS): string | null {
   if (!demoUrl || !text.includes(demoUrl)) return "demo link missing";
@@ -127,9 +134,8 @@ async function productDraft(lead: SocialLead, channel: SocialChannel, settings: 
     maxTokens: 120,
     temperature: 0.7,
   });
-  const hook = text ? hookOf(text, ".") : null;
-  // Long numbers ("the 6267 tiles") read like a scraper, not a person.
-  if (!hook || hook.length > 160 || /[—–]|\s-\s|\{\{|\[|\d{3,}/.test(hook) || (site && NO_SITE_CLAIM.test(hook))) return null;
+  const hook = text ? hookOf(text, ".")?.replace(/‑/g, "-") : null;
+  if (!hook || badHook(hook) || (site && NO_SITE_CLAIM.test(hook))) return null;
   if (comment) return tagLinks(renderTemplate(settings.offer.comment, { ...socialVars(lead, settings), hook: cap(hook) }).trim(), `s${lead.id}`);
   return composeProductDm(hook, renderSocial(lead, channel, "initial", settings).body);
 }

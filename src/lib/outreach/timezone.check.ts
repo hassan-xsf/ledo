@@ -22,3 +22,6 @@ assert.equal(inSendWindow(new Date("2026-11-30T15:00:00Z"), { sendWindowStartHou
 // Monday 02:00 UTC is still Sunday evening in Los Angeles.
 assert.equal(isSunday(new Date("2026-11-30T02:00:00Z"), "America/Los_Angeles"), true);
 console.log("sunday checks passed");
+// No address: Eastern, not the UTC worker clock. 14:00 UTC = 9:00 EST (open), 13:00 UTC = 8:00 (closed).
+assert.equal(inSendWindow(new Date("2026-12-04T14:00:00Z"), { sendWindowStartHour: 9, sendWindowEndHour: 17 }, null), true);
+assert.equal(inSendWindow(new Date("2026-12-04T13:00:00Z"), { sendWindowStartHour: 9, sendWindowEndHour: 17 }, null), false);
