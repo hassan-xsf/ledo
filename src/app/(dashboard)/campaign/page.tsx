@@ -59,6 +59,7 @@ export default async function CampaignPage() {
     .sort((a, b) => respondedAt(b)!.getTime() - respondedAt(a)!.getTime())
     .slice(0, 25);
   const left = c.queue.bot + c.queue.byHand + c.queue.social;
+  const opened = c.leads.filter((l) => l.viewedAt).sort((a, b) => b.viewedAt!.getTime() - a.viewedAt!.getTime()).slice(0, 100);
 
   return (
     <>
@@ -118,6 +119,44 @@ export default async function CampaignPage() {
           </table>
         </TableWrap>
       </Card>
+
+      {opened.length ? (
+        <Card className="mt-6">
+          <CardHeader title="Who opened" description="Newest first. Opened = on the page 2s+ via their own link. Times UTC." icon={<Eye />} />
+          <TableWrap>
+            <table className="table-base">
+              <thead>
+                <tr>
+                  <th>Lead</th>
+                  <th>Pitch</th>
+                  <th>Channel</th>
+                  <th>Trade</th>
+                  <th className="text-right">Sent</th>
+                  <th className="text-right">Opened</th>
+                  <th>Watched</th>
+                  <th>Form</th>
+                </tr>
+              </thead>
+              <tbody>
+                {opened.map((l) => (
+                  <tr key={l.ref}>
+                    <td className="max-w-56 truncate font-medium">
+                      {l.kind === "website" ? <Link href={`/leads/${l.leadId}`} className="hover:underline">{l.name}</Link> : l.name}
+                    </td>
+                    <td>{l.variant}</td>
+                    <td className="text-muted">{CHANNEL_LABEL[l.channel] ?? l.channel}</td>
+                    <td className="text-muted">{l.niche}</td>
+                    <td className="num text-right text-muted">{formatDateTime(l.sentAt)}</td>
+                    <td className="num text-right">{formatDateTime(l.viewedAt)}</td>
+                    <td>{l.watched ? "Yes" : "—"}</td>
+                    <td>{l.purchase ? "Purchase" : l.formAt ? "Yes" : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
+        </Card>
+      ) : null}
 
       {c.leads.length === 0 ? (
         <Card className="mt-6">
