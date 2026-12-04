@@ -38,8 +38,8 @@ export async function draftOutreach(lead: Lead, settings: Settings): Promise<Out
   if (settings.offer.mode === "products") {
     const vars = templateVars(lead, settings);
     return {
-      email: { ...renderPitch(settings.offer, lead.id, vars, "email"), generatedBy: "template" },
-      form: { ...renderPitch(settings.offer, lead.id, vars, "form"), generatedBy: "template" },
+      email: { ...renderPitch(settings.offer, lead.id, vars, "email", `w${lead.id}`), generatedBy: "template" },
+      form: { ...renderPitch(settings.offer, lead.id, vars, "form", `w${lead.id}`), generatedBy: "template" },
     };
   }
   const templates: OutreachCopy = {

@@ -1,7 +1,7 @@
 import type { SocialLead } from "@/db/schema";
 import { getSettings, renderTemplate, stripDashes, type Settings } from "@/lib/settings";
 import type { JobOptions, JobResult, SocialChannel } from "@/lib/types";
-import { renderPitch } from "@/lib/offer";
+import { renderPitch, tagLinks } from "@/lib/offer";
 import { aiAvailable, askText } from "@/providers/ai";
 import { claimSocial, recordSocialFailure, transitionSocial } from "./leads";
 import { channelTarget } from "./links";
@@ -41,10 +41,10 @@ export const isComment = (lead: Pick<SocialLead, "platform">, channel: SocialCha
 export function renderSocial(lead: SocialLead, channel: SocialChannel, kind: "initial" | "follow_up", settings: Settings) {
   const vars = socialVars(lead, settings);
   if (settings.offer.mode === "products") {
-    const pitch = renderPitch(settings.offer, lead.id, { ...vars, firstName: "there", niche: lead.ai?.niche || lead.category || "" }, "chat");
+    const pitch = renderPitch(settings.offer, lead.id, { ...vars, firstName: "there", niche: lead.ai?.niche || lead.category || "" }, "chat", `s${lead.id}`);
     // Products: only a real Facebook comment (messenger) is the short comment; WhatsApp to a Facebook lead gets the full pitch.
     const body = kind === "follow_up" ? settings.offer.followUp : channel === "messenger" ? settings.offer.comment : null;
-    return { body: body ? renderTemplate(body, { ...vars, hook: GENERIC_HOOK }).trim() : pitch.body, subject: renderTemplate(settings.offer.subject, { ...vars, businessName: vars.name }) };
+    return { body: body ? tagLinks(renderTemplate(body, { ...vars, hook: GENERIC_HOOK }).trim(), `s${lead.id}`) : pitch.body, subject: renderTemplate(settings.offer.subject, { ...vars, businessName: vars.name }) };
   }
   return {
     body: renderTemplate(templateFor(kind === "initial" && isComment(lead, channel) ? "messenger" : channel, kind, settings), vars).trim(),
@@ -130,7 +130,7 @@ async function productDraft(lead: SocialLead, channel: SocialChannel, settings: 
   const hook = text ? hookOf(text, ".") : null;
   // Long numbers ("the 6267 tiles") read like a scraper, not a person.
   if (!hook || hook.length > 160 || /[—–]|\s-\s|\{\{|\[|\d{3,}/.test(hook) || (site && NO_SITE_CLAIM.test(hook))) return null;
-  if (comment) return renderTemplate(settings.offer.comment, { ...socialVars(lead, settings), hook: cap(hook) }).trim();
+  if (comment) return tagLinks(renderTemplate(settings.offer.comment, { ...socialVars(lead, settings), hook: cap(hook) }).trim(), `s${lead.id}`);
   return composeProductDm(hook, renderSocial(lead, channel, "initial", settings).body);
 }
 

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Ban, BarChart3, Camera, FileText, FlaskConical, MessageCircle, Send } from "lucide-react";
+import { Ban, BarChart3, Camera, FileText, MessageCircle, Send } from "lucide-react";
 import { formatNumber } from "@/components/format";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState, LinkTabs, PageHeader, StatCard, TableWrap, type TabItem } from "@/components/ui/misc";
 import { currentUser } from "@/lib/current-user";
-import { byDay, pitchStats, workStats } from "@/lib/queries/stats";
+import { byDay, workStats } from "@/lib/queries/stats";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Stats" };
@@ -14,7 +14,7 @@ const DAYS = 90;
 export default async function StatsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const me = await currentUser();
   const sp = await searchParams;
-  const [rows, pitches] = await Promise.all([workStats(DAYS), me.role === "admin" ? pitchStats() : []]);
+  const rows = await workStats(DAYS);
   // Interns only ever see their own numbers.
   const who = me.role === "intern" ? me.name : typeof sp.user === "string" && sp.user ? sp.user : undefined;
   const history = byDay(rows, who);
@@ -41,36 +41,6 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
         <StatCard label="Other DMs today" value={formatNumber(today.other)} sub="WhatsApp, email" icon={<Send />} />
         <StatCard label="Skipped today" value={formatNumber(today.skipped)} icon={<Ban />} tone="amber" />
       </div>
-
-      {pitches.length ? (
-        <Card className="mt-6">
-          <CardHeader title="Pitch A/B" description="Products mode: leads pitched and replies per variant (A = even lead id)." icon={<FlaskConical />} />
-          <TableWrap>
-            <table className="table-base">
-              <thead>
-                <tr>
-                  <th>Variant</th>
-                  <th>Leads</th>
-                  <th className="text-right">Contacted</th>
-                  <th className="text-right">Replied</th>
-                  <th className="text-right">Reply rate</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pitches.map((p) => (
-                  <tr key={`${p.variant}-${p.kind}`}>
-                    <td className="font-medium">{p.variant}</td>
-                    <td className="text-muted">{p.kind}</td>
-                    <td className="num text-right">{formatNumber(p.contacted)}</td>
-                    <td className="num text-right">{formatNumber(p.replied)}</td>
-                    <td className="num text-right">{p.contacted ? `${((100 * p.replied) / p.contacted).toFixed(1)}%` : "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableWrap>
-        </Card>
-      ) : null}
 
       <Card className="mt-6">
         <CardHeader title="History" icon={<BarChart3 />} />

@@ -10,6 +10,14 @@ export type PitchVariant = "A" | "B";
 /** Even ids get A, odd get B: an even split with nothing stored. Stats group the same way. */
 export const pitchVariant = (leadId: number): PitchVariant => (leadId % 2 === 0 ? "A" : "B");
 
+/**
+ * Our product links get ?r=<ref> (w<lead id> website lead, s<id> social lead). The landing pages beacon opens and
+ * unmuted plays to the kyne_offers DB per ref, and the contact form sends its page URL, so the Campaign page can
+ * tie views and form sends back to the lead, its variant and its channel.
+ */
+export const tagLinks = (text: string, ref: string) =>
+  text.replace(/https:\/\/(quotes|posts)\.kyne\.dev\/?(?![\w/?#-])/g, `https://$1.kyne.dev/?r=${ref}`);
+
 /** How they answer: a contact form has no reply thread, so it points at kyne.dev/contact. */
 const REPLY = { form: "send me a note at kyne.dev/contact", chat: "reply here" } as const;
 
@@ -30,10 +38,11 @@ export function renderPitch(
   leadId: number,
   vars: Record<string, string>,
   channel: "form" | "email" | "chat",
+  ref: string,
 ): { subject: string; body: string; variant: PitchVariant } {
   const variant = pitchVariant(leadId);
   const v = { ...vars, niche: nicheLabel(vars.niche), reply: channel === "form" ? REPLY.form : REPLY.chat };
-  let body = renderTemplate(variant === "A" ? offer.pitchA : offer.pitchB, v).replace(/\n{3,}/g, "\n\n").trim();
+  let body = tagLinks(renderTemplate(variant === "A" ? offer.pitchA : offer.pitchB, v).replace(/\n{3,}/g, "\n\n").trim(), ref);
   if (channel === "email" && vars.unsubscribeUrl) body += `\n\nDon't want to hear from me again? ${vars.unsubscribeUrl}`;
   return { subject: renderTemplate(offer.subject, v).replace(/\s+/g, " ").trim(), body, variant };
 }

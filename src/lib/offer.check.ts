@@ -1,6 +1,6 @@
 import "@/lib/load-env";
 import assert from "node:assert/strict";
-import { nicheLabel, pitchVariant, renderPitch } from "./offer";
+import { nicheLabel, pitchVariant, renderPitch, tagLinks } from "./offer";
 import { DEFAULT_SETTINGS, renderTemplate } from "./settings";
 import { composeProductDm } from "./social/draft";
 
@@ -14,20 +14,24 @@ assert.equal(nicheLabel("HVAC services"), "HVAC");
 assert.equal(nicheLabel("electrician"), "electrical");
 assert.equal(nicheLabel(null), "service");
 
-const formA = renderPitch(offer, 10, vars, "form");
+const formA = renderPitch(offer, 10, vars, "form", "w10");
 assert.equal(formA.variant, "A");
 assert.ok(formA.body.startsWith("Hi Mike, I've contacted a lot of HVAC companies"));
-assert.ok(formA.body.includes("kyne.dev/contact") && formA.body.includes("https://quotes.kyne.dev") && formA.body.includes("https://posts.kyne.dev"));
+assert.ok(formA.body.includes("kyne.dev/contact") && formA.body.includes("https://quotes.kyne.dev/?r=w10\n") && formA.body.includes("https://posts.kyne.dev/?r=w10\n"));
 assert.ok(formA.body.endsWith("Hassan"));
 assert.equal(formA.subject, "Cool Air, quote replies and job posts");
 
-const chatB = renderPitch(offer, 11, { ...vars, firstName: "there" }, "chat");
+const chatB = renderPitch(offer, 11, { ...vars, firstName: "there" }, "chat", "s11");
 assert.ok(chatB.body.startsWith("Hi there, two things I keep seeing with HVAC companies"));
 assert.ok(chatB.body.includes("just reply here.") && !chatB.body.includes("kyne.dev/contact"));
 
-assert.ok(renderPitch(offer, 11, vars, "email").body.endsWith("Don't want to hear from me again? https://x/u/1"));
+assert.ok(renderPitch(offer, 11, vars, "email", "w11").body.endsWith("Don't want to hear from me again? https://x/u/1"));
 // DMs: the AI line replaces the greeting, the pitch keeps going from its first sentence.
 const dm = composeProductDm("saw the rooftop unit swap you posted in Plano, clean install.", chatB.body);
 assert.ok(dm.startsWith("Hey!\n\nSaw the rooftop unit swap you posted in Plano, clean install.\n\nTwo things I keep seeing with HVAC companies:"));
 assert.ok(renderTemplate(offer.comment, { hook: "Great work on the Memphis install." }).startsWith("Great work on the Memphis install. I built a tool"));
+// Pitch links carry the lead ref; other links and already-tagged ones are left alone.
+assert.ok(chatB.body.includes("https://quotes.kyne.dev/?r=s11") && !chatB.body.includes("kyne.dev\n"));
+assert.equal(tagLinks("see https://posts.kyne.dev. or https://quotes.kyne.dev/", "s5"), "see https://posts.kyne.dev/?r=s5. or https://quotes.kyne.dev/?r=s5");
+assert.equal(tagLinks("https://quotes.kyne.dev/?r=w1 https://kyne.dev/contact https://posts.kyne.dev/pricing", "w2"), "https://quotes.kyne.dev/?r=w1 https://kyne.dev/contact https://posts.kyne.dev/pricing");
 console.log("offer checks passed");

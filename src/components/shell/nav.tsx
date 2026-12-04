@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AtSign, BarChart3, LayoutDashboard, Megaphone, Menu, Send, Settings, Timer, Users, X } from "lucide-react";
+import { AtSign, BarChart3, FlaskConical, LayoutDashboard, Megaphone, Menu, Send, Settings, Timer, Users, X } from "lucide-react";
 import { cn } from "@/components/cn";
 
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/campaign", label: "Campaign", icon: FlaskConical },
   { href: "/social", label: "Social leads", icon: AtSign },
   { href: "/stats", label: "Stats", icon: BarChart3 },
   { href: "/leads", label: "Website leads", icon: Users },

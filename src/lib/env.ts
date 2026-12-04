@@ -39,6 +39,9 @@ const schema = z.object({
   /** With MAILBOXES set: outreach emails per UTC day still sent over SMTP_HOST (0 = all go through Gmail). The Gmails get the rest of dailyEmailCap. */
   SMTP_DAILY_CAP: z.coerce.number().int().min(0).default(0),
 
+  /** quotes/posts.kyne.dev DB (hosting/): pitch-link opens, plays and contact forms for the Campaign page. Empty = not shown. */
+  KYNE_OFFERS_DATABASE_URL: z.string().default(""),
+
   AI_MOCK: bool(true),
   /** TheFreeLLM worker: POST {AI_ENDPOINT} { query, system, max_tokens, temperature }. Used instead of AI_BASE_URL when set. */
   AI_ENDPOINT: z.string().default(""),
