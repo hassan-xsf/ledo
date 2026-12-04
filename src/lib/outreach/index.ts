@@ -161,7 +161,20 @@ export async function runOutreachJob(opts: JobOptions = {}): Promise<JobResult> 
   // Leads sit in city blocks, so a plain batch of `room` is often all one closed timezone. Claim a wider pool and
   // send only leads inside their send window; closed ones wait an hour, spare open ones go straight back.
   const pool = room > 0 ? await claimLeads("demo_ready", manual || opts.leadId ? room : Math.min(room * 10, 200), opts.leadId) : [];
-  const { batch, closed, spare } = manual || opts.leadId ? { batch: pool, closed: [], spare: [] } : pickOpen(pool, new Date(), limits, room);
+  // Captcha / email-only leads never open a browser (handoff or park), so settle all of them now instead of letting them
+  // fill the batch: on 12-04 ~90% had captchas, so 15-lead runs sent nothing while sendable forms waited behind them.
+  const quick = manual || opts.leadId ? [] : pool.filter((l) => chooseChannels(l, settings).length === 0);
+  for (const lead of quick) {
+    result.processed++;
+    try {
+      if ((await contactLead(lead, settings, false)) === "failed") result.failed++;
+    } catch (err) {
+      result.failed++;
+      await recordFailure(lead, "outreach", err);
+    }
+  }
+  const sendable = pool.filter((l) => !quick.includes(l));
+  const { batch, closed, spare } = manual || opts.leadId ? { batch: pool, closed: [], spare: [] } : pickOpen(sendable, new Date(), limits, room);
   await Promise.all([...closed.map((l) => releaseLead(l.id, 60)), ...spare.map((l) => releaseLead(l.id))]);
   if (batch.length === 0) return result.processed ? result : empty("No leads ready for outreach");
 
