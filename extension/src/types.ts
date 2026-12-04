@@ -80,12 +80,17 @@ export type Snapshot = {
   profile?: { name?: string; bio?: string; followers?: number; avatar?: string };
 };
 
+/** Products mode sets a lead's demoUrl to our own pitch page; it's not a demo built for them. */
+export const isOfferUrl = (url: string) => /^https:\/\/(quotes|posts)\.kyne\.dev\b/.test(url);
+
 export type Me = {
   user: string;
   role: "admin" | "intern";
   enabled: boolean;
   niches: { name: string; theme: string }[];
   demoDomain: string;
+  /** Settings → Offer = products: we pitch our own tools, nothing is built, no demo links. */
+  products?: boolean;
 };
 
 export type Auth = { serverUrl: string; token: string; user: string; role: "admin" | "intern" };

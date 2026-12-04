@@ -8,7 +8,7 @@ import { fillContactForm, watchFormSent, type FormSent } from "../fill";
 import { ViewedDemo } from "./QueueList";
 import { extractSnapshot } from "../snapshot";
 import { addBuild, removeBuild } from "../storage";
-import { IN_PROGRESS, type Channel, type ContactForm, type FormValues, type LeadCard, type Me, type Page, type Snapshot, type SourceKind } from "../types";
+import { IN_PROGRESS, isOfferUrl, type Channel, type ContactForm, type FormValues, type LeadCard, type Me, type Page, type Snapshot, type SourceKind } from "../types";
 import {
   Avatar, Button, CHANNELS, Card, ErrorBox, Field, IconButton, PlatformIcon, Skeleton, Spinner, StagePill,
   copyText, cx, defaultChannel, fmtFollowers, inputCls, leadPlatform, openTab, useToast,
@@ -228,12 +228,12 @@ function RecreateCard({ page, me, onSubmit }: { page: Page; me: Me; onSubmit: (a
           <Avatar name={pageTitle(page)} className="h-10 w-10 text-base" />
           <div className="min-w-0">
             <div className="truncate font-semibold">{pageTitle(page)}</div>
-            <div className="text-xs text-muted">Not a lead yet. Build them a demo site.</div>
+            <div className="text-xs text-muted">{me.products ? "Not a lead yet. Add them and Ledo writes the pitch." : "Not a lead yet. Build them a demo site."}</div>
           </div>
         </div>
       </div>
       <div className="space-y-4 p-4">
-        <Field label="Build from">
+        <Field label={me.products ? "Lead from" : "Build from"}>
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface-2 p-1 ring-1 ring-border">
             {(Object.keys(KIND_LABEL) as SourceKind[]).map((k) => (
               <button
@@ -261,7 +261,7 @@ function RecreateCard({ page, me, onSubmit }: { page: Page; me: Me; onSubmit: (a
             ))}
           </select>
         </Field>
-        <Field
+        {!me.products && <Field
           label="Custom link"
           hint={
             <span className="flex min-w-0 items-center gap-1.5">
@@ -280,11 +280,11 @@ function RecreateCard({ page, me, onSubmit }: { page: Page; me: Me; onSubmit: (a
             spellCheck={false}
             maxLength={32}
           />
-        </Field>
+        </Field>}
         {error && <ErrorBox>{error}</ErrorBox>}
         <Button variant="primary" size="lg" className="w-full" loading={busy} onClick={submit}>
           {!busy && <Wand2 className="h-4 w-4" />}
-          {busy ? "Reading the page…" : "Recreate website"}
+          {busy ? "Reading the page…" : me.products ? "Add lead" : "Recreate website"}
         </Button>
       </div>
     </Card>
@@ -650,7 +650,7 @@ function LeadView({
 
         {viewer && <ViewerGuide viewer={viewer} />}
 
-        {building ? <Stepper lead={lead} /> : lead.demoUrl && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
+        {building ? <Stepper lead={lead} /> : lead.demoUrl && !isOfferUrl(lead.demoUrl) && <DemoPreview url={lead.demoUrl} celebrate={celebrate} />}
 
         {handoff && !claimedByOther && <FormHandoff lead={lead} onLead={onLead} onNext={onNext} />}
 

@@ -129,7 +129,7 @@ export function QueueList({
               (q
                 ? "No matches."
                 : tab === "ready"
-                  ? "Nothing waiting. Every demo has been sent."
+                  ? "Nothing waiting. Everything has been sent."
                   : tab === "forms"
                     ? "No contact forms waiting for a person."
                     : tab === "viewed"

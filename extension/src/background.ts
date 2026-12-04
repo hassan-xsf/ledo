@@ -2,7 +2,7 @@
 // (even with the panel closed) and notifies when a demo is ready.
 import { call, ApiError } from "./api";
 import { getStore, removeBuild } from "./storage";
-import { IN_PROGRESS, type LeadCard } from "./types";
+import { IN_PROGRESS, isOfferUrl, type LeadCard } from "./types";
 import type { DmSent, LeadUpdate } from "./dm";
 
 const ALARM = "ledo-builds";
@@ -46,11 +46,13 @@ async function poll() {
 
 function notify(lead: LeadCard) {
   const ok = lead.stage !== "failed" && lead.stage !== "rejected";
-  chrome.notifications.create(ok && lead.demoUrl ? `demo:${lead.demoUrl}` : `lead:${lead.kind}:${lead.id}`, {
+  // Products mode: demoUrl is our own pitch page, not a demo built for them.
+  const pitch = !!lead.demoUrl && isOfferUrl(lead.demoUrl);
+  chrome.notifications.create(ok && lead.demoUrl && !pitch ? `demo:${lead.demoUrl}` : `lead:${lead.kind}:${lead.id}`, {
     type: "basic",
     iconUrl: "icons/128.png",
-    title: ok ? `Demo ready for ${lead.name}` : `Build failed for ${lead.name}`,
-    message: ok ? (lead.demoUrl ?? "Open Ledo to copy the message.") : (lead.error ?? "Open Ledo to retry."),
+    title: ok ? `${pitch ? "Pitch" : "Demo"} ready for ${lead.name}` : `${pitch ? "Couldn't add" : "Build failed for"} ${lead.name}`,
+    message: ok ? (pitch || !lead.demoUrl ? "Open Ledo to copy the message." : lead.demoUrl) : (lead.error ?? "Open Ledo to retry."),
   });
 }
 
