@@ -1,3 +1,4 @@
+import { resolveMx } from "node:dns/promises";
 import { and, asc, countDistinct, eq, gte, isNull, like, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
@@ -425,11 +426,31 @@ async function tryForm(lead: Lead, settings: Settings, draft: Draft): Promise<At
     : { ok: false, error: error ?? "unknown", permanent: isPermanentFormFailure(res.reason), detail };
 }
 
+const NO_MX = "no_mx: the domain has no mail server";
+
+/** False only when DNS says the domain has no MX record (or doesn't exist); a DNS hiccup counts as yes. */
+export async function acceptsMail(email: string): Promise<boolean> {
+  try {
+    return (await resolveMx(email.split("@")[1] ?? "")).length > 0;
+  } catch (err) {
+    return !["ENODATA", "ENOTFOUND"].includes((err as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
 /** Next time this process may send an email: sends are spaced 20-40 s apart so they don't go out in a burst. */
 let nextEmailAt = 0;
 
 /** Send one outreach email; never throws. */
 async function deliverEmail(leadId: number, to: string, subject: string, body: string, settings: Settings, via?: EmailRoute, headers?: Record<string, string>) {
+  // A domain with no mail server: Gmail retries for 2 days ("Delivery incomplete") and then bounces. Drop the address now.
+  if (!(await acceptsMail(to))) {
+    const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
+    if (lead) {
+      const emails = lead.emails.filter((e) => e.toLowerCase() !== to.toLowerCase());
+      await db.update(leads).set({ emails, primaryEmail: lead.primaryEmail?.toLowerCase() === to.toLowerCase() ? (emails[0] ?? null) : lead.primaryEmail }).where(eq(leads.id, leadId));
+    }
+    return { messageId: null, error: NO_MX };
+  }
   if (!env.OUTREACH_DRY_RUN) {
     const wait = nextEmailAt - Date.now();
     nextEmailAt = Math.max(Date.now(), nextEmailAt) + 20_000 + Math.random() * 20_000;
@@ -614,7 +635,7 @@ async function tryEmail(lead: Lead, draft: Draft, settings: Settings, via?: Emai
     sentAt: error ? null : new Date(),
   });
   const detail = { to, ...copyDetail(draft) };
-  return error ? { ok: false, error, detail } : { ok: true, detail: { ...detail, messageId } };
+  return error ? { ok: false, error, permanent: error === NO_MX, detail } : { ok: true, detail: { ...detail, messageId } };
 }
 
 /** Timeline data saying who wrote the copy, and why the AI draft was dropped if it was. */

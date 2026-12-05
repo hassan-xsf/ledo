@@ -1,6 +1,6 @@
 import "@/lib/load-env";
 import assert from "node:assert/strict";
-import { bounceReason, bouncedRecipients, isAutoReply, isBounce, parseHeaders, snippetOf } from "./index";
+import { bounceReason, bouncedRecipients, isAutoReply, isBounce, isDelayNotice, parseHeaders, snippetOf } from "./index";
 
 const dsn = [
   "From: Mail Delivery Subsystem <MAILER-DAEMON@googlemail.com>",
@@ -22,6 +22,11 @@ assert.match(h.get("content-type")![0], /report-type=delivery-status; boundary/)
 assert.ok(isBounce(h, "mailer-daemon@googlemail.com"));
 assert.deepEqual(bouncedRecipients(dsn, h), ["info@foo-landscaping.com"]);
 assert.equal(bounceReason(dsn), "550 5.1.1 The email account does not exist");
+assert.ok(!isDelayNotice(dsn, "Delivery Status Notification (Failure)"));
+// Gmail "Delivery incomplete … will retry": not a bounce yet.
+const delay = dsn.replace("Action: failed", "Action: delayed").replace("Status: 5.1.1", "Status: 4.4.1");
+assert.ok(isDelayNotice(delay, "Delivery Status Notification (Delay)"));
+assert.ok(isDelayNotice(delay, ""));
 
 // Exim: X-Failed-Recipients header.
 const exim = "From: Mail Delivery System <Mailer-Daemon@mx.host.com>\r\nX-Failed-Recipients: bob@acme.com\r\nSubject: Mail delivery failed\r\n\r\nbody mentions hello@kyne.dev";

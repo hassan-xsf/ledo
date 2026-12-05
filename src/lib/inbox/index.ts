@@ -47,6 +47,11 @@ export function isBounce(h: Headers, from: string): boolean {
   return /^(mailer-daemon|postmaster)@/i.test(from) || h.has("x-failed-recipients") || /report-type="?delivery-status/i.test(header(h, "content-type"));
 }
 
+/** "Delivery incomplete … Gmail will retry": still trying, not a bounce. The real bounce comes later if it fails. */
+export function isDelayNotice(source: string, subject: string): boolean {
+  return /\(delay\)|delivery incomplete|delayed/i.test(subject) || /^action:\s*delayed/im.test(source) || (/^status:\s*4\.\d+\.\d+/im.test(source) && !/^status:\s*5\./im.test(source));
+}
+
 /** Addresses a bounce says failed: X-Failed-Recipients / Final-Recipient, else any address in the body. */
 export function bouncedRecipients(source: string, h: Headers, ignore: Set<string> = new Set()): string[] {
   const body = source.slice(Math.max(0, source.search(/\r?\n\r?\n/))).replace(/=\r?\n/g, "");
@@ -165,7 +170,7 @@ async function handle(client: ImapFlow, msg: FetchMessageObject, ours: Set<strin
   const from = (msg.envelope?.from?.[0]?.address ?? "").toLowerCase();
   const subject = msg.envelope?.subject ?? "";
   if (!from || ours.has(from)) return null;
-  if (isBounce(h, from)) return (await handleBounce(source, h, subject, ours)) ? "bounces" : null;
+  if (isBounce(h, from)) return !isDelayNotice(source, subject) && (await handleBounce(source, h, subject, ours)) ? "bounces" : null;
 
   const ids = `${msg.envelope?.inReplyTo ?? ""} ${header(h, "references")}`.match(/<[^>]+>/g) ?? [];
   // provider_message_id is nodemailer's "<id@host>"; accept it without brackets too.
