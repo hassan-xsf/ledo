@@ -1,4 +1,3 @@
-import { resolveMx } from "node:dns/promises";
 import { and, asc, countDistinct, eq, gte, isNull, like, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { leads, outreachMessages, type Lead } from "@/db/schema";
@@ -7,7 +6,7 @@ import { claimLeads, isSuppressed, logEvent, MAX_ATTEMPTS, recordFailure, releas
 import { OFFER_URL } from "@/lib/offer";
 import { getSettings, type Settings } from "@/lib/settings";
 import type { ContactMethod, JobOptions, JobResult, LeadStatus } from "@/lib/types";
-import { addressOf, mailboxes, sendEmail } from "./email";
+import { acceptsMail, addressOf, mailboxes, sendEmail } from "./email";
 import { pickEmailSlot, type EmailRoute, type EmailSlot, type RouteState } from "./email-slot";
 import { closeBrowser, submitContactForm, type FormValues } from "./form";
 import { draftOutreach, type Draft } from "./ai-copy";
@@ -432,15 +431,6 @@ async function tryForm(lead: Lead, settings: Settings, draft: Draft): Promise<At
 }
 
 const NO_MX = "no_mx: the domain has no mail server";
-
-/** False only when DNS says the domain has no MX record (or doesn't exist); a DNS hiccup counts as yes. */
-export async function acceptsMail(email: string): Promise<boolean> {
-  try {
-    return (await resolveMx(email.split("@")[1] ?? "")).length > 0;
-  } catch (err) {
-    return !["ENODATA", "ENOTFOUND"].includes((err as NodeJS.ErrnoException).code ?? "");
-  }
-}
 
 /** Next time this process may send an email: sends are spaced 20-40 s apart so they don't go out in a burst. */
 let nextEmailAt = 0;

@@ -1,4 +1,5 @@
 import type { Lead } from "@/db/schema";
+import { acceptsMail } from "@/lib/outreach/email";
 import { claimLeads, isSuppressed, recordFailure, transitionLead } from "@/lib/pipeline/leads";
 import { syncOfferMode } from "@/lib/pipeline/offer-mode";
 import { aiAvailable } from "@/providers/ai";
@@ -44,6 +45,13 @@ async function scrapeLead(lead: Lead, useAi: boolean, useEmail: boolean, lean: b
     if (!(err instanceof SiteUnreachableError)) throw err;
     await transitionLead(lead, "disqualified", { stage: "scrape", message: `Site unreachable: ${err.message}` });
     return;
+  }
+  // Emails on a domain with no mail server never arrive (Gmail retries 2 days, then bounces): drop them here.
+  const dead = new Set<string>();
+  for (const dom of new Set(result.emails.map((e) => e.split("@")[1]?.toLowerCase() ?? ""))) if (!(await acceptsMail(`x@${dom}`))) dead.add(dom);
+  if (dead.size) {
+    const emails = result.emails.filter((e) => !dead.has(e.split("@")[1]?.toLowerCase() ?? ""));
+    result = { ...result, emails, primaryEmail: result.primaryEmail && emails.includes(result.primaryEmail) ? result.primaryEmail : (emails[0] ?? null) };
   }
   const data = {
     pagesCrawled: result.pagesCrawled,

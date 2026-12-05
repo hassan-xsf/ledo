@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { resolveMx } from "node:dns/promises";
 import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "@/lib/env";
+
+/** False only when DNS says the domain has no MX record (or doesn't exist); a DNS hiccup counts as yes. */
+export async function acceptsMail(email: string): Promise<boolean> {
+  try {
+    return (await resolveMx(email.split("@")[1] ?? "")).length > 0;
+  } catch (err) {
+    return !["ENODATA", "ENOTFOUND"].includes((err as NodeJS.ErrnoException).code ?? "");
+  }
+}
 
 export interface SendEmailInput {
   to: string;
