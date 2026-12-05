@@ -217,16 +217,26 @@ const CAPTCHA_PATTERNS: [string, RegExp][] = [
   ["recaptcha", /g-recaptcha|grecaptcha|google\.com\/recaptcha|recaptcha\.net|wpcf7-recaptcha|recaptcha/i],
 ];
 
+/**
+ * reCAPTCHA with nothing for a person to tick (v3 / invisible): the site scores the visit itself, so the bot just
+ * submits. A widget rendered later by JS is still caught at send time (hasVisibleCaptcha in outreach/form.ts).
+ */
+export const PASSIVE_RECAPTCHA = "recaptcha-v3";
+
 /** Captcha on the form itself, or a captcha script loaded on the page (e.g. reCAPTCHA v3). */
 function detectCaptcha($: CheerioAPI, form: Element): string | undefined {
   const formHtml = $.html(form);
-  for (const [type, re] of CAPTCHA_PATTERNS) if (re.test(formHtml)) return type;
+  for (const [type, re] of CAPTCHA_PATTERNS) {
+    if (!re.test(formHtml)) continue;
+    const checkbox = $(form).find('div.g-recaptcha:not([data-size="invisible" i]), iframe[src*="recaptcha"][src*="/anchor"]:not([src*="size=invisible"])');
+    return type === "recaptcha" && !checkbox.length ? PASSIVE_RECAPTCHA : type;
+  }
   if (/data-sitekey/i.test(formHtml)) return "unknown";
   const scripts = $("script[src]")
     .toArray()
     .map((s) => $(s).attr("src") ?? "")
     .join(" ");
-  for (const [type, re] of CAPTCHA_PATTERNS) if (re.test(scripts)) return type;
+  for (const [type, re] of CAPTCHA_PATTERNS) if (re.test(scripts)) return type === "recaptcha" ? PASSIVE_RECAPTCHA : type;
   if ($(form).find('[name*="captcha" i], [class*="captcha" i]').length) return "other";
   // Wix forms ask a bot to "confirm you're human" after submit, every time we've tried.
   if (/wix\.com/i.test($('meta[name="generator" i]').attr("content") ?? "")) return "wix";
@@ -287,7 +297,7 @@ export function detectContactForms($: CheerioAPI, pageUrl: string): ContactForm[
       method,
       fields,
       submitSelector: submitSelector($, form, selector),
-      hasCaptcha: !!captchaType,
+      hasCaptcha: !!captchaType && captchaType !== PASSIVE_RECAPTCHA,
       captchaType,
     });
   });
