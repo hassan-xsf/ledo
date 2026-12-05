@@ -421,6 +421,11 @@ async function tryForm(lead: Lead, settings: Settings, draft: Draft): Promise<At
     await db.update(leads).set({ contactForm: null, ...email }).where(eq(leads.id, lead.id));
     return { ok: false, error: error ?? "mailto_form", permanent: !email.primaryEmail && !recipientEmail(lead), formGone: true, detail };
   }
+  if (res.reason === "no_backend") {
+    // Nothing behind the form: a person pressing Send wouldn't reach anyone either, so it never goes to handoff.
+    await db.update(leads).set({ contactForm: null }).where(eq(leads.id, lead.id));
+    return { ok: false, error: error ?? "no_backend", permanent: true, formGone: true, detail };
+  }
   return res.ok
     ? { ok: true, detail }
     : { ok: false, error: error ?? "unknown", permanent: isPermanentFormFailure(res.reason), detail };

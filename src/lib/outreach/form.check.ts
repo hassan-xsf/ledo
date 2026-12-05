@@ -2,7 +2,7 @@ import "@/lib/load-env";
 import assert from "node:assert/strict";
 import { load } from "cheerio";
 import { detectContactForms, pickBestForm } from "@/lib/scraper/forms";
-import { closeBrowser, fallbackValue, submitContactForm, type FormValues } from "./form";
+import { closeBrowser, fallbackValue, fittingValue, submitContactForm, type FormValues } from "./form";
 
 // Fill traps seen on real failed leads: JS-only required fields (Duda/Divi), "*" labels, service checkbox groups,
 // Gravity radio groups, native date input, math anti-spam, a type=tel ZIP, a strict phone pattern, a visible honeypot.
@@ -67,9 +67,40 @@ const res2 = await submitContactForm({ ...strictForm, pageUrl: `data:text/html,$
 assert.equal(res2.ok, true, `${res2.reason}: ${res2.confirmationText}`);
 assert.match(res2.confirmationText ?? "", /after filling blanks/);
 
+// A US phone mask (no pattern, so checkValidity passes) turns "+92 348…" into "1 (923) 480-3261", someone else's number.
+const masked = `<!doctype html><body><form id="f" novalidate>
+  <label for="n">Name</label><input id="n" name="n">
+  <label for="e">Email</label><input id="e" name="e" type="email">
+  <label for="p">Phone *</label><input id="p" name="p" type="tel" required>
+  <label for="msg">Message</label><textarea id="msg" name="msg"></textarea>
+  <button type="submit">Send</button>
+</form><p id="out"></p><script>
+const p = document.getElementById("p");
+p.addEventListener("input", () => {
+  const d = p.value.replace(/\\D/g, "").replace(/^1/, "").slice(0, 10);
+  p.value = d ? "1 (" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : "";
+});
+document.getElementById("f").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  document.getElementById("out").textContent = "Thank you, we will call " + p.value + " / " + document.getElementById("msg").value;
+});
+</script></body>`;
+const maskedForm = pickBestForm(detectContactForms(load(masked), "https://example.com/contact"))!;
+const res3 = await submitContactForm({ ...maskedForm, pageUrl: `data:text/html,${encodeURIComponent(masked)}` }, values, { dryRun: false, confirmTimeoutMs: 5_000 });
+assert.equal(res3.ok, true, `${res3.reason}: ${res3.confirmationText}`);
+assert.match(res3.confirmationText ?? "", /555-0143/);
+assert.match(res3.confirmationText ?? "", /placeholder, so please reply by email/);
+
 assert.equal(fallbackValue({ tag: "input", type: "text" }, "Spam control: what is 7 + 2?", values), "9");
 assert.equal(fallbackValue({ tag: "input", type: "text" }, "Lot size 1-2 acres", values), "N/A");
 assert.match(fallbackValue({ tag: "input", type: "text" }, "Preferred Start Date *", values), /^\d{2}\/\d{2}\/\d{4}$/);
+
+// Real failures 12-05: a field's own pattern/minlength refused our stand-in.
+assert.equal(fittingValue({ pattern: "[0-9]{3}-[0-9]{3}-[0-9]{4}", min: -1, max: -1 }, {}), "202-555-0143");
+assert.equal(fittingValue({ pattern: "[0-9]{5}", min: -1, max: -1 }, { zip: "33602" }), "33602");
+assert.match(fittingValue({ pattern: "[0-9]{4}-[0-9]{2}-[0-9]{2}", min: -1, max: -1 }, {})!, /^\d{4}-\d{2}-\d{2}$/);
+assert.equal(fittingValue({ pattern: null, min: 6, max: -1 }, { zip: "78750" }), "Not applicable");
+assert.equal(fittingValue({ pattern: "[a-z", min: -1, max: -1 }, {}), null);
 
 await closeBrowser();
 console.log("form fill checks passed");

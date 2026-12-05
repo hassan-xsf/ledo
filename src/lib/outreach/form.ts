@@ -34,7 +34,7 @@ export interface SubmitOptions {
 
 export interface SubmitResult {
   ok: boolean;
-  /** Failure reason, or "dry_run". e.g. captcha, form_not_found, validation, no_confirmation, http_500 */
+  /** Failure reason, or "dry_run". e.g. captcha, form_not_found, validation, no_confirmation, no_backend, http_500 */
   reason?: string;
   /** Relative to the project root, e.g. "screenshots/lead-12-1730000000000.png". */
   screenshotPath?: string;
@@ -95,17 +95,26 @@ export async function submitContactForm(
   const first = await attempt(form, values, opts);
   if (first.ok || first.reason !== "validation" || !PHONE_REJECTED.test(first.confirmationText ?? "")) return first;
   // US forms reject a non-US number: send a placeholder and put the real number in the message.
-  const retry = await attempt(form, {
-    ...values,
-    phone: PLACEHOLDER_PHONE,
-    message: `${values.message}\n\nThe phone number above is a placeholder, so please reply by email.`,
-  }, opts);
+  const retry = await attempt(form, { ...values, phone: PLACEHOLDER_PHONE }, opts);
   return retry.ok ? { ...retry, confirmationText: `${retry.confirmationText ?? ""} (placeholder phone)`.trim() } : retry;
 }
 
 const PHONE_REJECTED = /phone|digit|area code|mobile|\btel\b/i;
 // ponytail: 555-01xx is reserved as fictional but passes NANP/libphonenumber checks (222 isn't a real area code).
 const PLACEHOLDER_PHONE = "2025550143";
+const PLACEHOLDER_NOTE = "The phone number above is a placeholder, so please reply by email.";
+
+/** The fake number went into the form (retry or a US mask): say so in the message so nobody calls it. */
+async function notePlaceholderPhone(formEl: Locator) {
+  const used = await formEl.locator("input").evaluateAll(
+    (els, ph) => els.some((e) => (e as HTMLInputElement).value.replace(/\D/g, "").includes(ph)), PLACEHOLDER_PHONE,
+  ).catch(() => false);
+  if (!used) return;
+  const box = formEl.locator("textarea").first();
+  const text = await box.inputValue({ timeout: 2_000 }).catch(() => null);
+  if (text == null || text.includes(PLACEHOLDER_NOTE)) return;
+  await box.fill(`${text}\n\n${PLACEHOLDER_NOTE}`, { timeout: 5_000 }).catch(() => {});
+}
 
 async function attempt(form: ContactForm, values: FormValues, opts: SubmitOptions): Promise<SubmitResult> {
   const dryRun = opts.dryRun ?? env.OUTREACH_DRY_RUN;
@@ -190,6 +199,7 @@ async function fillAndSubmitForm(
 
   const filled = (await fillKnownFields(page, formEl, form.fields, values)) + (await fillTheRest(formEl, values));
   if (filled === 0) return { ok: false, reason: "no_fields_filled" };
+  await notePlaceholderPhone(formEl);
   // Duda loads its reCAPTCHA on first focus, so it only shows up now that the fields have been touched.
   if (await hasVisibleCaptcha(formEl)) return { ok: false, reason: "captcha" };
 
@@ -203,6 +213,7 @@ async function fillAndSubmitForm(
   if (first.ok || !/^(validation|no_confirmation|no_request_sent)$/.test(first.reason ?? "")) return first;
   if (!(await formEl.isVisible().catch(() => false))) return first;
   if ((await fillTheRest(formEl, values, true)) === 0) return first;
+  await notePlaceholderPhone(formEl);
   const second = await submitAndConfirm(page, formEl, form, values, dialogs, confirmMs);
   if (second.ok) return { ...second, confirmationText: `${second.confirmationText ?? ""} (after filling blanks)`.trim() };
   // The site's error message is already on screen from the first try, so the second sees "no change": keep the real reason.
@@ -484,7 +495,8 @@ export function fallbackValue(meta: Pick<FieldMeta, "tag" | "type">, text: strin
   if (meta.tag === "textarea") return values.message;
   if (looksLikeZip(t)) return values.zip ?? PLACEHOLDER_ZIP;
   if (/\bdate\b/.test(t)) return `${day.slice(5, 7)}/${day.slice(8)}/${day.slice(0, 4)}`;
-  if (/address|street|city/.test(t)) return "N/A";
+  // Not "N/A": address boxes often want 5+ characters.
+  if (/address|street|city/.test(t)) return "Not applicable";
   if (/hear|\brefer|source|find us/.test(t)) return "Online search";
   if (/service|interest|project|help/.test(t)) return "Website";
   if (/budget/.test(t)) return "N/A";
@@ -545,13 +557,48 @@ async function fillElement(
     );
   }
   // A phone pattern that refuses "+92 …" (Divi, Shopify): digits only, then the US placeholder.
+  // US masks pass checkValidity but cut "+92 3xx…" to "1 (923) xxx-xxxx", a stranger's number: check our digits survived.
   if (role === "phone") {
-    for (const next of [value.replace(/\D/g, ""), PLACEHOLDER_PHONE]) {
-      if (await el.evaluate((n) => (n as HTMLInputElement).checkValidity()).catch(() => true)) break;
+    let want = value;
+    for (const next of [value.replace(/\D/g, ""), PLACEHOLDER_PHONE, null]) {
+      const valid = await el.evaluate((n) => (n as HTMLInputElement).checkValidity()).catch(() => true);
+      const got = (await el.inputValue().catch(() => want)).replace(/\D/g, "");
+      if (valid && got.includes(want.replace(/\D/g, ""))) break;
+      if (!next) break;
+      want = next;
       await el.fill(next).catch(() => {});
     }
   }
+  await fitConstraints(el, values);
   return true;
+}
+
+/**
+ * The value broke the field's own pattern/minlength ("Online search" in a [0-9\-]* box, "N/A" in a 5-char address,
+ * a mm/dd date in a yyyy-mm-dd box): swap in the first stand-in that fits. Fields that already pass are left alone.
+ */
+async function fitConstraints(el: Locator, values: FormValues) {
+  const c = await el.evaluate((n) => {
+    const i = n as HTMLInputElement;
+    return i.validity && (i.validity.patternMismatch || i.validity.tooShort) ? { pattern: i.getAttribute("pattern"), min: i.minLength, max: i.maxLength } : null;
+  }).catch(() => null);
+  if (!c) return;
+  const pick = fittingValue(c, values);
+  if (pick) await el.fill(pick, { timeout: 3_000 }).catch(() => {});
+}
+
+/** Exported for form.check.ts. */
+export function fittingValue(c: { pattern: string | null; min: number; max: number }, values: Pick<FormValues, "zip">): string | null {
+  const day = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+  let re: RegExp | null = null;
+  try {
+    re = c.pattern ? new RegExp(`^(?:${c.pattern})$`, "v") : null;
+  } catch {
+    try { re = new RegExp(`^(?:${c.pattern})$`, "u"); } catch { return null; }
+  }
+  // No pattern means only minlength failed: plain words, not a number in an address box.
+  const candidates = !re ? ["Not applicable"] : [values.zip ?? PLACEHOLDER_ZIP, "202-555-0143", PLACEHOLDER_PHONE, "(202) 555-0143", day, `${day.slice(5, 7)}/${day.slice(8)}/${day.slice(0, 4)}`, "Not applicable", "Online search", "1"];
+  return candidates.find((v) => (!re || re.test(v)) && v.length >= Math.max(c.min, 0) && (c.max < 0 || v.length <= c.max)) ?? null;
 }
 
 /** Styled boxes or sticky headers can sit over the input and eat the click; a DOM click still toggles it. */
@@ -639,19 +686,28 @@ async function submitAndConfirm(
     const req = res.request();
     if (req.method() === "POST" && ["document", "xhr", "fetch"].includes(req.resourceType())) posts.push(res);
   });
+  // Sites that clear the form as they send it look "invalid" a moment later: a request with our data already left.
+  let dataSent = false;
+  page.on("request", (req) => {
+    const body = req.postData() ?? "";
+    const where = req.method() === "GET" ? req.url() : body;
+    if (where.includes(values.email) || where.includes(encodeURIComponent(values.email))) dataSent = true;
+  });
   // "Email app will open" forms have no backend: submit just navigates to mailto:.
   let mailto = null as string | null;
   page.on("request", (req) => {
     if (req.url().startsWith("mailto:")) mailto ??= decodeURIComponent(req.url().slice(7).split("?")[0]);
   });
 
+  const hasEmail = () => formEl.evaluate((f, e) => Array.from(f.querySelectorAll("input")).some((i) => i.value === e), values.email);
+  const emailBefore = await hasEmail().catch(() => false);
   await pause(400, 900);
   if (button) {
     // A sticky header over the button times the real click out; a DOM click still submits.
     // The page navigating away after a real submit also fails both: never throw here, the checks below decide (12-04 double send).
     await button.click({ timeout: 5_000 }).catch(() => button.dispatchEvent("click", undefined, { timeout: 3_000 }).catch(() => {}));
   } else {
-    await formEl.evaluate((f) => (f as HTMLFormElement).requestSubmit?.(), undefined, { timeout: 3_000 });
+    await formEl.evaluate((f) => (f as HTMLFormElement).requestSubmit?.(), undefined, { timeout: 3_000 }).catch(() => {});
   }
 
   await pause(300, 500);
@@ -669,9 +725,12 @@ async function submitAndConfirm(
         .join(", ");
     }, undefined, { timeout: 1_000 })
     .catch(() => null);
-  if (invalid !== null && posts.length === 0) {
+  if (invalid !== null && posts.length === 0 && !dataSent) {
     await pause(500, 800);
-    if (posts.length === 0) return { ok: false, reason: "validation", confirmationText: `Browser validation blocked submit: ${invalid}` };
+    // Demo/static sites: the JS just clears the form (even says "Thank you") and nothing ever leaves the browser.
+    const cleared = emailBefore && !(await hasEmail().catch(() => true));
+    if (cleared && !dataSent) return { ok: false, reason: "no_backend", confirmationText: "Form cleared itself without sending anything" };
+    if (posts.length === 0 && !dataSent) return { ok: false, reason: "validation", confirmationText: `Browser validation blocked submit: ${invalid}` };
   }
 
   const deadline = Date.now() + confirmTimeoutMs;
@@ -725,6 +784,9 @@ async function submitAndConfirm(
   const action = form.action ? safeUrl(form.action, form.pageUrl) : null;
   const okPost = posts.find((r) => r.status() >= 200 && r.status() < 300 && (!action || sameEndpoint(r.url(), action) || carries(r)));
   if (okPost) return { ok: true, confirmationText: `HTTP ${okPost.status()} from ${okPost.url()}` };
+  if (!posts.length && !dataSent && emailBefore && !(await hasEmail().catch(() => true))) {
+    return { ok: false, reason: "no_backend", confirmationText: "Form cleared itself without sending anything" };
+  }
   return { ok: false, reason: posts.length ? "no_confirmation" : "no_request_sent" };
 }
 
