@@ -171,7 +171,7 @@ If anything's off, tell me and I'll change it. Or want me to set it up for you?`
     tone: "friendly, confident and brief; plain English, no hype or buzzwords",
     extraInstructions: "",
   },
-  /** Chrome extension (EXTENSION.md). Off = every extension call is refused, for everyone. */
+  /** Chrome extension. Off = every extension call is refused, for everyone. */
   extension: { enabled: true },
   /** Disable individual jobs without stopping the worker. */
   jobsEnabled: Object.fromEntries(JOB_NAMES.map((j) => [j, true])) as Record<JobName, boolean>,

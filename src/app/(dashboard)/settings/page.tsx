@@ -131,7 +131,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <NichesForm niches={settings.niches} products={products} />
         </Section>
 
-        <Section id="extension" title="Chrome extension" icon={<Puzzle />} description="The team's side panel for recreating sites and copying messages (EXTENSION.md). Interns sign in with their TEAM_USERS login.">
+        <Section id="extension" title="Chrome extension" icon={<Puzzle />} description="The team's side panel for recreating sites and copying messages. Interns sign in with their TEAM_USERS login.">
           <ExtensionForm extension={settings.extension} />
         </Section>
 

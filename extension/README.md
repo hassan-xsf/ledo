@@ -11,4 +11,4 @@
 
 Checks (Playwright, from the repo root): `npx tsx extension/src/fill.check.ts`, `npx tsx extension/src/dm.check.ts`.
 
-Spec and API contract: `../EXTENSION.md`. Icons: `npm run icons`.
+Icons: `npm run icons`.

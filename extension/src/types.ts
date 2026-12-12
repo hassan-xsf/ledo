@@ -1,4 +1,4 @@
-// Mirrors the API contract in ../EXTENSION.md.
+// Mirrors the server's /api/ext responses.
 export type PageKind = "website" | "instagram" | "facebook" | "unsupported";
 export type SourceKind = Exclude<PageKind, "unsupported">;
 export type Channel = "instagram" | "messenger" | "whatsapp" | "email";

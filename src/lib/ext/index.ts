@@ -25,7 +25,7 @@ import { facebookPages } from "@/providers/facebook";
 import { instagramProfiles } from "@/providers/instagram";
 
 /**
- * Server side of the Chrome extension (EXTENSION.md): what page the intern is
+ * Server side of the Chrome extension: what page the intern is
  * on, whether it's already a lead, and "Recreate": turn the page into a lead
  * and run it straight through scrape/enrich → build → draft, skipping the
  * qualify filters because a person picked it.

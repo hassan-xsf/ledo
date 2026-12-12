@@ -48,5 +48,3 @@ npm run worker              # background jobs, in a second terminal
 ```
 
 Nothing gets sent until you set `OUTREACH_DRY_RUN=false`.
-
-The full details (settings, API, deployment) are in [REFERENCE.md](REFERENCE.md).
