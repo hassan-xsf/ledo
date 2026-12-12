@@ -9,6 +9,17 @@
 
 <br />
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/images/overview.png" alt="Overview: today's numbers and the pipeline funnel" width="49%">
+  <img src="docs/images/leads.png" alt="Website leads and where each one is" width="49%">
+</p>
+<p align="center">
+  <img src="docs/images/social.png" alt="Social leads queue with drafted messages" width="49%">
+  <img src="docs/images/jobs.png" alt="Cron jobs with schedules and last runs" width="49%">
+</p>
+
 ## How it works
 
 ```mermaid
